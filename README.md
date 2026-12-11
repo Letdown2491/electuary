@@ -9,7 +9,7 @@ Electuary is a private light-wallet server and client library for [Scruple](http
 Electrum-style servers keep an index of every address and answer questions about yours, so the server learns your whole wallet. Electuary works the other way round:
 
 - **Block filters.** For every block, the server publishes a small filter listing the addresses that block pays or spends from. Your wallet checks the filters on your device and downloads a whole block only when one matches, along with a few random blocks to hide which one it wanted.
-- **One stream for everyone.** New blocks, unconfirmed transactions, double-spend proofs and fee bumps go out on a live stream, and every connected wallet gets the same messages. There are no per-wallet subscriptions to give you away.
+- **One stream for everyone.** New blocks, unconfirmed transactions, double-spend alerts and fee bumps go out on a live stream, and every connected wallet gets the same messages. There are no per-wallet subscriptions to give you away.
 - **Several servers, one honest one is enough.** Wallets compare filter checksums and chain tips across servers run by different people, so a server that lies gets caught.
 - **No proof-of-work checks on phones.** Scruple's RandomX proof of work is too heavy for phones, so light wallets rely on checkpoints, cheap header checks and agreement between servers, much like Monero's light wallets. Desktops can choose to check proof of work in full.
 
@@ -55,12 +55,14 @@ target/release/electuary-wallet watch
 
 The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. Give `--server` more than once to compare servers run by different people; with one server, the wallet can't tell whether it lies.
 
-The server listens on localhost only. To let other people's wallets use it, follow [`docs/running-a-server.md`](./docs/running-a-server.md), which puts it behind HTTPS with per-wallet rate limits.
+If a payment you sent is stuck, `electuary-wallet bump <txid> --fee-rate 5` raises its fee. The payment itself stays exactly the same; the extra comes out of your change, or from your other coins when there isn't enough change.
+
+The server listens on localhost only. To let other people's wallets use it, follow [`docs/running-a-server.md`](./docs/running-a-server.md), which covers release binaries, the container image, HTTPS, rate limits, health checks and metrics. The server checks every transaction and fee bump, signatures included, before passing it to the node.
 
 ### What this version leaves out
 
-- **Double-spend proofs on the stream.** The node doesn't hand them out over RPC yet, so the server can't pass them on. Fee bumps reach the stream only when they're submitted through the same server.
-- **Multisig vaults and fee bumps in the wallet.** Only single-key addresses can be spent.
+- **Raw double-spend proofs.** The node only reports which transactions conflict, so wallets get an alert rather than a proof they can check. Fee bumps reach the stream only when they're submitted through the same server.
+- **Multisig vaults.** Only single-key addresses can be spent.
 - **Wallet birthdays.** Restores scan from the genesis block, which is quick while the chain is young.
 
 ## Testing

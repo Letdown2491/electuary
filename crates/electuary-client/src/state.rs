@@ -322,6 +322,16 @@ impl WalletState {
         out
     }
 
+    /// Swap the pending transaction `old_txid` for its fee bump `new_raw`.
+    pub fn replace_pending(&mut self, old_txid: &Hash32, new_raw: Vec<u8>, sent_at: u64) {
+        self.pending
+            .retain(|p| Transaction::from_bytes(&p.raw).map_or(true, |t| t.txid() != *old_txid));
+        self.pending.push(PendingTx {
+            raw: new_raw,
+            sent_at,
+        });
+    }
+
     /// Drop everything from height `height` up, after a reorg.
     pub(crate) fn rewind_to(&mut self, height: u64) {
         let h = height as usize;

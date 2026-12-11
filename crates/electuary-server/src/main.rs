@@ -5,6 +5,7 @@ mod api;
 mod chainfile;
 mod index;
 mod limits;
+mod ops;
 mod rpc;
 
 use std::path::PathBuf;
@@ -14,37 +15,51 @@ use clap::Parser;
 use xsl_core::params::Network;
 
 /// Serve Scruple light wallets from a node you run.
+///
+/// Every option can also be set with the environment variable shown, which suits containers.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
     /// Network the node runs: mainnet, testnet or devnet.
-    #[arg(long, default_value = "mainnet")]
+    #[arg(long, env = "ELECTUARY_NETWORK", default_value = "mainnet")]
     network: String,
     /// The node's RPC address.
-    #[arg(long, default_value = "127.0.0.1:18332")]
+    #[arg(long, env = "ELECTUARY_RPC", default_value = "127.0.0.1:18332")]
     rpc: String,
     /// The node's RPC cookie file (usually `.cookie` in its data folder).
-    #[arg(long, conflicts_with = "rpc_token")]
+    #[arg(long, env = "ELECTUARY_RPC_COOKIE", conflicts_with = "rpc_token")]
     rpc_cookie: Option<PathBuf>,
     /// A fixed RPC token instead of a cookie file.
     #[arg(long, env = "SCRUPLE_RPC_TOKEN", hide_env_values = true)]
     rpc_token: Option<String>,
     /// Folder for the server's chain file (default: <data dir>/electuary/server).
-    #[arg(long)]
+    #[arg(long, env = "ELECTUARY_DATA_DIR")]
     data_dir: Option<PathBuf>,
+    /// Address to serve wallets on. Put a TLS reverse proxy in front for remote wallets.
+    #[arg(long, env = "ELECTUARY_LISTEN", default_value = "127.0.0.1:8750")]
+    listen: String,
+    /// Address to serve Prometheus metrics on, at /metrics. Off unless given; keep it private.
+    #[arg(long, env = "ELECTUARY_METRICS_LISTEN")]
+    metrics_listen: Option<String>,
     /// Read each client's address from the X-Forwarded-For header that your reverse proxy sets.
     /// Turn this on only behind a proxy; otherwise clients could pick their own address.
-    #[arg(long)]
+    #[arg(long, env = "ELECTUARY_TRUST_PROXY")]
     trust_proxy: bool,
     /// Most live-stream connections at once.
-    #[arg(long, default_value_t = 2_000)]
+    #[arg(long, env = "ELECTUARY_MAX_STREAMS", default_value_t = 2_000)]
     max_streams: usize,
     /// Most live-stream connections from one address (or IPv6 /64) at once.
-    #[arg(long, default_value_t = 4)]
+    #[arg(long, env = "ELECTUARY_MAX_STREAMS_PER_IP", default_value_t = 4)]
     max_streams_per_ip: usize,
-    /// Address to serve wallets on. Put a TLS reverse proxy in front for remote wallets.
-    #[arg(long, default_value = "127.0.0.1:8750")]
-    listen: String,
+    /// Requests a second per client for chain data, after a burst of six times as many.
+    #[arg(long, env = "ELECTUARY_REQUESTS_PER_SEC", default_value_t = 50.0)]
+    requests_per_sec: f64,
+    /// Block downloads a second per client, after a burst of ten times as many.
+    #[arg(long, env = "ELECTUARY_BLOCKS_PER_SEC", default_value_t = 10.0)]
+    blocks_per_sec: f64,
+    /// Seconds between transaction submissions per client, after a burst of 10.
+    #[arg(long, env = "ELECTUARY_SECONDS_PER_SUBMISSION", default_value_t = 5.0)]
+    seconds_per_submission: f64,
 }
 
 #[tokio::main]
@@ -107,11 +122,30 @@ async fn main() {
         stream.clone(),
         chain,
     ));
-    let limits = Arc::new(limits::Limits::new(
-        args.trust_proxy,
-        args.max_streams,
-        args.max_streams_per_ip,
-    ));
+    if args.requests_per_sec <= 0.0
+        || args.blocks_per_sec <= 0.0
+        || args.seconds_per_submission <= 0.0
+    {
+        eprintln!("error: rate limits must be above zero");
+        std::process::exit(2);
+    }
+    let limits = Arc::new(limits::Limits::new(limits::Config {
+        trust_proxy: args.trust_proxy,
+        max_streams: args.max_streams,
+        max_streams_per_client: args.max_streams_per_ip,
+        general: limits::Rate {
+            burst: 6.0 * args.requests_per_sec,
+            per_sec: args.requests_per_sec,
+        },
+        blocks: limits::Rate {
+            burst: 10.0 * args.blocks_per_sec,
+            per_sec: args.blocks_per_sec,
+        },
+        submit: limits::Rate {
+            burst: 10.0,
+            per_sec: 1.0 / args.seconds_per_submission,
+        },
+    }));
     let pruned = limits.clone();
     tokio::spawn(async move {
         loop {
@@ -119,13 +153,26 @@ async fn main() {
             pruned.prune();
         }
     });
-    let app = api::router(api::AppState {
+    let state = api::AppState {
         index,
         rpc,
         stream,
         limits,
         node_calls: Arc::new(tokio::sync::Semaphore::new(16)),
-    });
+    };
+    if let Some(addr) = &args.metrics_listen {
+        let metrics = match tokio::net::TcpListener::bind(addr).await {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("error: can't listen on {addr}: {e}");
+                std::process::exit(1);
+            }
+        };
+        eprintln!("metrics on http://{addr}/metrics");
+        let app = ops::metrics_router(state.clone());
+        tokio::spawn(async move { axum::serve(metrics, app).await });
+    }
+    let app = api::router(state);
     let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     if let Err(e) = axum::serve(listener, service).await {
         eprintln!("error: {e}");

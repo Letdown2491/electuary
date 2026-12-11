@@ -11,6 +11,8 @@ SCRUPLE_TAG=v0.0.6
 WORK=$(mktemp -d)
 BIN="$ROOT/target/devnet-bin"
 PIDS=()
+# Devnet difficulty climbs when blocks come fast, so mine with every core.
+THREADS=$(( $(nproc) > 64 ? 64 : $(nproc) ))
 cleanup() {
     for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
     if [ "${KEEP:-0}" = 1 ]; then echo "logs kept in $WORK"; else rm -rf "$WORK"; fi
@@ -38,7 +40,7 @@ rpc() {
 }
 start_server() {
     "$E/electuary" --network devnet --rpc-cookie "$WORK/node/.cookie" --data-dir "$WORK/server" \
-        --listen 127.0.0.1:8750 >>"$WORK/server.log" 2>&1 &
+        --listen 127.0.0.1:8750 --metrics-listen 127.0.0.1:9750 >>"$WORK/server.log" 2>&1 &
     SERVER=$!
     PIDS+=($SERVER)
 }
@@ -53,7 +55,7 @@ PHRASE_B="legal winner thank year wave sausage worth useful legal winner thank y
 PHRASE_C="letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless"
 
 mine() {
-    rpc mine "{\"address\":\"$1\",\"blocks\":$2}" | jq -e '.ok' >/dev/null || die "mining failed"
+    rpc mine "{\"address\":\"$1\",\"blocks\":$2,\"threads\":$THREADS}" | jq -e '.ok' >/dev/null || die "mining failed"
     local want
     want=$(rpc info '{}' | jq '.result.height')
     for _ in $(seq 60); do
@@ -124,6 +126,19 @@ mine "$C0" 1
 expect "$(spendable b)" 0 "B's balance after sending everything"
 same_as_node c
 
+step "A sends to C at the lowest fee, then bumps it"
+OLD=$(W a send "$C0" 0.2 --yes 2>/dev/null | sed -n 's/^sent: txid \([0-9a-f]*\) .*/\1/p')
+[ -n "$OLD" ] || die "A's send failed"
+NEW=$(W a bump "$OLD" --fee-rate 5 --yes 2>/dev/null | sed -n 's/^bumped: new txid \([0-9a-f]*\) .*/\1/p')
+[ -n "$NEW" ] || die "A's bump failed"
+pool=$(rpc mempool '{}' | jq -r '.result.txs[].txid')
+grep -q "$NEW" <<<"$pool" || die "the node doesn't have the bumped transaction"
+grep -q "$OLD" <<<"$pool" && die "the node still has the transaction that was bumped"
+echo "ok: the node replaced A's transaction with the bump"
+mine "$C0" 1
+same_as_node a
+W a balance 2>/dev/null | grep -q 'unconfirmed:' && die "A's bump is still pending after it confirmed"
+
 step "restoring A from its phrase finds the same balance"
 echo "$PHRASE_A" | W a2 restore --server http://127.0.0.1:8750 >/dev/null 2>&1 || die "second restore failed"
 expect "$(spendable a2)" "$(spendable a)" "restored A's balance"
@@ -149,13 +164,19 @@ expect "$(grep '^spendable:' "$WORK/watch.log" | tail -1 | sed 's/^spendable: \(
 step "restarting the server: it reloads its chain and catches up"
 kill "$SERVER"
 wait "$SERVER" 2>/dev/null || true
-rpc mine "{\"address\":\"$C0\",\"blocks\":2}" | jq -e '.ok' >/dev/null || die "mining failed"
+rpc mine "{\"address\":\"$C0\",\"blocks\":2,\"threads\":$THREADS}" | jq -e '.ok' >/dev/null || die "mining failed"
 start_server
 for _ in $(seq 60); do curl -sf http://127.0.0.1:8750/v1/status >/dev/null && break; sleep 0.5; done
 grep -q "^loaded $(($(rpc info '{}' | jq '.result.height') - 1)) blocks" "$WORK/server.log" || die "the server didn't reload its chain"
 echo "ok: the server reloaded its chain from disk"
 mine "$C0" 1
 same_as_node c
+
+step "checking the health check and metrics"
+curl -sf http://127.0.0.1:8750/health | jq -e '.healthy' >/dev/null || die "the server doesn't report itself healthy"
+curl -sf http://127.0.0.1:9750/metrics | grep -q "^electuary_tip_height $(rpc info '{}' | jq '.result.height')$" || die "metrics don't show the tip"
+curl -sf http://127.0.0.1:9750/metrics | grep -q '^electuary_requests_total{kind="blocks"} [1-9]' || die "metrics don't count block downloads"
+echo "ok: /health and /metrics report the tip and traffic"
 
 step "checking the server never saw an address"
 for addr in "$A0" "$A38" "$A60" "$B0" "$C0"; do

@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/xsl-core", "crates/electuary-protocol", "crates/electuary-client", "crates/electuary-server", "crates/electuary-wallet"]
-exclude = ["tools/filter-vectors"]
+exclude = ["tools/scruple-compat"]
 
 [workspace.package]
 version = "0.0.0"

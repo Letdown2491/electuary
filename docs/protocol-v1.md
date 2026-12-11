@@ -34,6 +34,7 @@ Tip        = varint(height) || block_hash[32] || filter_header[32]
 Fees       = varint(minimum) || varint(normal) || varint(priority)     grains per byte
 Status     = genesis_hash[32] || Tip || Fees
 BlockEntry = header[85] || bytes(filter)
+DsProofAlert = varint(height) || varint(tx_index) || varint(out_index) || original_txid[32] || conflicting_txid[32]
 ```
 
 `filter_header` is the tip's filter header (filters v1, section 5). In `Fees`, `minimum` is the lowest rate the server's node relays, `normal` is the rate expected to confirm within a few blocks, and `priority` the rate expected to make the next block. How a server estimates them is up to it; section 8.4 covers how wallets treat them.
@@ -59,6 +60,7 @@ A wallet syncing from height `h` fetches the bundles from `h / 1000` up to the l
 | `GET /v1/filter-header/{height}` | `block_hash[32] || filter_header[32]` | `no-cache` |
 | `GET /v1/block/{block_hash}` | The raw block (`block_hash` in lowercase hex) | `immutable` |
 | `GET /v1/mempool` | `list(MempoolBatch)`: every batch with transactions still in the mempool, oldest first | `no-cache` |
+| `GET /v1/dsproofs` | `list(DsProofAlert)`: double-spend attempts the server's node knows of | `no-cache` |
 | `GET /v1/mempool/{batch_id}` | `list(bytes(transaction))`: the batch's transactions still in the mempool | `no-cache` |
 | `POST /v1/tx` | `txid[32]` | n/a |
 | `POST /v1/bump` | `txid[32]` | n/a |
@@ -92,6 +94,9 @@ A wallet MUST ignore messages with a version or kind it doesn't know, so servers
 | `0x06` | `dsproof` | A raw `DoubleSpendProof` | When the node learns of a double-spend attempt |
 | `0x07` | `bump` | A raw `TxBump` | When the node accepts a fee bump |
 | `0x08` | `fees` | `Fees` | After each block |
+| `0x09` | `dsproof_alert` | `DsProofAlert` | When the node learns of a double-spend attempt |
+
+A `dsproof` message carries a proof that wallets can check themselves. Scruple nodes don't yet hand those out over RPC, so servers send `dsproof_alert` instead: the node's summary of the proof, naming the coin spent twice and both transactions. Wallets can't check an alert, so they show it as a warning and never act on it alone. The same alerts are listed at `GET /v1/dsproofs` for wallets that weren't connected when they went out.
 
 Every connected wallet receives every message, in the same order. A server MUST NOT tailor the stream to a connection.
 

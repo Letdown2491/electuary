@@ -12,14 +12,16 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use electuary_protocol::{
-    encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool, encode_tx_list,
-    published_bundles, BlockEntry, Page, Status, StreamMessage, Tip, MAX_SUBMISSION, PAGE_SIZE,
+    encode_alerts, encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool,
+    encode_tx_list, published_bundles, BlockEntry, Page, Status, StreamMessage, Tip,
+    MAX_SUBMISSION, PAGE_SIZE,
 };
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::Semaphore;
+use xsl_core::check;
 use xsl_core::filter::{BUNDLE_SIZE, FINALITY_DEPTH};
-use xsl_core::types::{Block, Transaction};
+use xsl_core::types::{Block, OutPoint, Output, SpentOutput, Transaction, TxBump};
 use xsl_core::Hash32;
 
 use crate::index::{Index, SharedIndex, Stream};
@@ -53,9 +55,11 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/block/{hash}", get(block))
         .route("/v1/mempool", get(mempool))
         .route("/v1/mempool/{batch_id}", get(mempool_batch))
+        .route("/v1/dsproofs", get(dsproofs))
         .route("/v1/tx", post(submit_tx))
         .route("/v1/bump", post(submit_bump))
         .route("/v1/stream", get(stream))
+        .route("/health", get(crate::ops::health))
         .layer(DefaultBodyLimit::max(MAX_SUBMISSION))
         .layer(axum::middleware::from_fn_with_state(
             state.limits.clone(),
@@ -265,6 +269,11 @@ async fn mempool_batch(State(s): State<AppState>, Path(batch_id): Path<u64>) -> 
     binary(encode_tx_list(&txs), NO_CACHE)
 }
 
+async fn dsproofs(State(s): State<AppState>) -> Response {
+    let idx = s.index.read().unwrap();
+    binary(encode_alerts(&idx.alerts), NO_CACHE)
+}
+
 fn txid_response(txid: &serde_json::Value) -> Response {
     match txid
         .as_str()
@@ -277,8 +286,11 @@ fn txid_response(txid: &serde_json::Value) -> Response {
 }
 
 async fn submit_tx(State(s): State<AppState>, body: Bytes) -> Response {
-    if Transaction::from_bytes(&body).is_err() {
+    let Ok(tx) = Transaction::from_bytes(&body) else {
         return text(StatusCode::BAD_REQUEST, "not a valid transaction");
+    };
+    if let Err(e) = precheck(&s, tx).await {
+        return text(StatusCode::BAD_REQUEST, e);
     }
     match s
         .rpc
@@ -290,7 +302,87 @@ async fn submit_tx(State(s): State<AppState>, body: Bytes) -> Response {
     }
 }
 
+/// A 32-byte hash from the node's JSON, which writes them as arrays of numbers.
+fn json_hash(v: &serde_json::Value) -> Option<Hash32> {
+    let bytes: Vec<u8> = v
+        .as_array()?
+        .iter()
+        .map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok()))
+        .collect::<Option<_>>()?;
+    bytes.try_into().ok()
+}
+
+/// Check a transaction the way the node will, signatures included, so junk never reaches it.
+/// Looks up the coins it spends with one cheap call to the node.
+async fn precheck(s: &AppState, tx: Transaction) -> Result<(), String> {
+    check::check_shape(&tx)?;
+    let (spend_height, maturity) = {
+        let idx = s.index.read().unwrap();
+        let tip = idx.tip().ok_or("still starting up")?;
+        (tip + 1, idx.network.coinbase_maturity())
+    };
+    let addrs: Vec<String> = tx.auth.iter().map(|a| hex::encode(a.addr_hash())).collect();
+    let utxos = s
+        .rpc
+        .call("utxos", json!({ "addr_hashes": addrs }))
+        .await
+        .map_err(|e| format!("can't check the transaction right now: {e}"))?;
+    let mut found = std::collections::HashMap::new();
+    for u in utxos.as_array().map(Vec::as_slice).unwrap_or_default() {
+        let parsed = (|| {
+            let op = &u["outpoint"];
+            let out = &u["utxo"]["output"];
+            let outpoint = OutPoint {
+                height: op["height"].as_u64()?,
+                tx_index: u32::try_from(op["tx_index"].as_u64()?).ok()?,
+                out_index: u32::try_from(op["out_index"].as_u64()?).ok()?,
+            };
+            let coin = check::SpentCoin {
+                spent: SpentOutput {
+                    txid: json_hash(&u["utxo"]["txid"])?,
+                    output: Output {
+                        addr_version: u8::try_from(out["addr_version"].as_u64()?).ok()?,
+                        addr_hash: json_hash(&out["addr_hash"])?,
+                        amount: out["amount"].as_u64()?,
+                    },
+                },
+                coinbase: u["utxo"]["is_coinbase"].as_bool()?,
+                height: outpoint.height,
+            };
+            Some((outpoint, coin))
+        })();
+        let (op, coin) =
+            parsed.ok_or("the node described a coin in a way this server doesn't understand")?;
+        found.insert(op, coin);
+    }
+    let coins = tx
+        .inputs
+        .iter()
+        .map(|op| found.remove(op))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("spends a coin that doesn't exist, is already spent, or isn't covered by its signatures")?;
+    // Signature checks take milliseconds each, so they run off the async threads, a few at a
+    // time.
+    let _permit = s
+        .node_calls
+        .acquire()
+        .await
+        .map_err(|_| "shutting down".to_string())?;
+    tokio::task::spawn_blocking(move || check::check_spend(&tx, &coins, spend_height, maturity))
+        .await
+        .map_err(|e| format!("check failed: {e}"))?
+        .map(|_| ())
+}
+
 async fn submit_bump(State(s): State<AppState>, body: Bytes) -> Response {
+    let Ok(bump) = TxBump::from_bytes(&body) else {
+        return text(StatusCode::BAD_REQUEST, "not a valid fee bump");
+    };
+    // The replacement spends confirmed coins like any transaction, so the same check applies.
+    // The node then checks the bump's own rules: higher fee, outputs kept, shrink proofs.
+    if let Err(e) = precheck(&s, bump.tx).await {
+        return text(StatusCode::BAD_REQUEST, e);
+    }
     match s
         .rpc
         .call("bump_tx", json!({ "bump_hex": hex::encode(&body) }))
@@ -299,9 +391,9 @@ async fn submit_bump(State(s): State<AppState>, body: Bytes) -> Response {
         Ok(r) => {
             // The node relays bumps to its peers but doesn't report them, so the stream only
             // carries bumps submitted here.
-            let _ = s.stream.send(std::sync::Arc::new(
-                StreamMessage::Bump(body.to_vec()).to_bytes(),
-            ));
+            let _ = s
+                .stream
+                .send(Arc::new(StreamMessage::Bump(body.to_vec()).to_bytes()));
             txid_response(&r["txid"])
         }
         Err(e) => text(StatusCode::BAD_REQUEST, e),

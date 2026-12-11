@@ -1,0 +1,5 @@
+# Serves Electuary over HTTPS. Caddy gets the certificate itself and keeps no access log.
+{$ELECTUARY_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8750
+}

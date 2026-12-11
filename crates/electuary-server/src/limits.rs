@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,43 +16,56 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 /// A token bucket: `burst` requests at once, refilled at `per_sec`.
-#[derive(Clone, Copy)]
-struct Rate {
-    burst: f64,
-    per_sec: f64,
+#[derive(Clone, Copy, Debug)]
+pub struct Rate {
+    pub burst: f64,
+    pub per_sec: f64,
 }
 
-/// Status, headers, filters, pages and mempool: cheap and cacheable.
-const GENERAL: Rate = Rate {
-    burst: 300.0,
-    per_sec: 50.0,
-};
-/// Block downloads, which each cost a call to the node.
-const BLOCKS: Rate = Rate {
-    burst: 100.0,
-    per_sec: 10.0,
-};
-/// Transaction and fee-bump submissions.
-const SUBMIT: Rate = Rate {
-    burst: 10.0,
-    per_sec: 0.2,
-};
+/// What the server allows each client.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Read the client's address from `X-Forwarded-For`.
+    pub trust_proxy: bool,
+    /// Live streams at once, in total.
+    pub max_streams: usize,
+    /// Live streams at once, per client.
+    pub max_streams_per_client: usize,
+    /// Status, headers, filters, pages and mempool: cheap and cacheable.
+    pub general: Rate,
+    /// Block downloads, which each cost a call to the node.
+    pub blocks: Rate,
+    /// Transaction and fee-bump submissions.
+    pub submit: Rate,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            trust_proxy: false,
+            max_streams: 2_000,
+            max_streams_per_client: 4,
+            general: Rate {
+                burst: 300.0,
+                per_sec: 50.0,
+            },
+            blocks: Rate {
+                burst: 100.0,
+                per_sec: 10.0,
+            },
+            submit: Rate {
+                burst: 10.0,
+                per_sec: 0.2,
+            },
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
     General,
     Blocks,
     Submit,
-}
-
-impl Kind {
-    fn rate(self) -> Rate {
-        match self {
-            Self::General => GENERAL,
-            Self::Blocks => BLOCKS,
-            Self::Submit => SUBMIT,
-        }
-    }
 }
 
 struct Bucket {
@@ -78,9 +91,11 @@ impl Client {
 
 /// Limits shared by every request.
 pub struct Limits {
-    trust_proxy: bool,
-    max_streams: usize,
-    max_streams_per_client: usize,
+    config: Config,
+    /// Requests refused for going over a limit, for metrics.
+    pub refused: AtomicU64,
+    /// Requests served, by kind: general, blocks, submissions. For metrics.
+    pub served: [AtomicU64; 3],
     buckets: Mutex<HashMap<(Client, Kind), Bucket>>,
     streams: Mutex<HashMap<Client, usize>>,
     total_streams: AtomicUsize,
@@ -89,19 +104,32 @@ pub struct Limits {
 pub type SharedLimits = Arc<Limits>;
 
 impl Limits {
-    pub fn new(trust_proxy: bool, max_streams: usize, max_streams_per_client: usize) -> Self {
+    pub fn new(config: Config) -> Self {
         Self {
-            trust_proxy,
-            max_streams,
-            max_streams_per_client,
+            config,
+            refused: AtomicU64::new(0),
+            served: Default::default(),
             buckets: Mutex::new(HashMap::new()),
             streams: Mutex::new(HashMap::new()),
             total_streams: AtomicUsize::new(0),
         }
     }
 
+    fn rate(&self, kind: Kind) -> Rate {
+        match kind {
+            Kind::General => self.config.general,
+            Kind::Blocks => self.config.blocks,
+            Kind::Submit => self.config.submit,
+        }
+    }
+
+    /// Live streams open now.
+    pub fn streams(&self) -> usize {
+        self.total_streams.load(Ordering::Relaxed)
+    }
+
     fn client(&self, peer: SocketAddr, headers: &HeaderMap) -> Client {
-        if self.trust_proxy {
+        if self.config.trust_proxy {
             // The proxy appends the address it saw, so the last entry is the one to trust.
             let forwarded = headers
                 .get_all("x-forwarded-for")
@@ -119,7 +147,7 @@ impl Limits {
 
     /// Take one token, or say how long until one is free.
     fn take(&self, client: Client, kind: Kind) -> Result<(), Duration> {
-        let rate = kind.rate();
+        let rate = self.rate(kind);
         let now = Instant::now();
         let mut buckets = self.buckets.lock().unwrap();
         let b = buckets.entry((client, kind)).or_insert(Bucket {
@@ -140,8 +168,9 @@ impl Limits {
     /// Forget clients whose buckets have refilled, so memory doesn't grow without bound.
     pub fn prune(&self) {
         let now = Instant::now();
-        self.buckets.lock().unwrap().retain(|(_, kind), b| {
-            let rate = kind.rate();
+        let mut buckets = self.buckets.lock().unwrap();
+        buckets.retain(|(_, kind), b| {
+            let rate = self.rate(*kind);
             b.tokens + now.duration_since(b.last).as_secs_f64() * rate.per_sec < rate.burst
         });
     }
@@ -175,14 +204,16 @@ pub fn stream_slot(
     let client = limits.client(peer, headers);
     let mut streams = limits.streams.lock().unwrap();
     let n = streams.entry(client).or_insert(0);
-    if *n >= limits.max_streams_per_client {
+    if *n >= limits.config.max_streams_per_client {
+        limits.refused.fetch_add(1, Ordering::Relaxed);
         return Err(too_many(
             Duration::from_secs(30),
             "too many streams from this address",
         ));
     }
-    if limits.total_streams.fetch_add(1, Ordering::Relaxed) >= limits.max_streams {
+    if limits.total_streams.fetch_add(1, Ordering::Relaxed) >= limits.config.max_streams {
         limits.total_streams.fetch_sub(1, Ordering::Relaxed);
+        limits.refused.fetch_add(1, Ordering::Relaxed);
         return Err((
             StatusCode::SERVICE_UNAVAILABLE,
             [(header::RETRY_AFTER, HeaderValue::from_static("60"))],
@@ -228,8 +259,10 @@ pub async fn rate_limit(
     if path != "/v1/stream" {
         let client = limits.client(peer, req.headers());
         if let Err(wait) = limits.take(client, kind) {
+            limits.refused.fetch_add(1, Ordering::Relaxed);
             return too_many(wait, "slow down");
         }
+        limits.served[kind as usize].fetch_add(1, Ordering::Relaxed);
     }
     next.run(req).await
 }
@@ -240,7 +273,11 @@ mod tests {
 
     #[test]
     fn buckets_refuse_bursts_and_ipv6_groups_by_64() {
-        let limits = Arc::new(Limits::new(false, 3, 2));
+        let limits = Arc::new(Limits::new(Config {
+            max_streams: 3,
+            max_streams_per_client: 2,
+            ..Config::default()
+        }));
         let a = Client::of("10.0.0.1".parse().unwrap());
         for _ in 0..10 {
             assert!(limits.take(a, Kind::Submit).is_ok());
@@ -280,8 +317,11 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert("x-forwarded-for", "1.2.3.4, 5.6.7.8".parse().unwrap());
         let peer: SocketAddr = "127.0.0.1:9".parse().unwrap();
-        let trusting = Limits::new(true, 1, 1);
-        let wary = Limits::new(false, 1, 1);
+        let trusting = Limits::new(Config {
+            trust_proxy: true,
+            ..Config::default()
+        });
+        let wary = Limits::new(Config::default());
         assert!(trusting.client(peer, &headers) == Client::of("5.6.7.8".parse().unwrap()));
         assert!(wary.client(peer, &headers) == Client::of(peer.ip()));
     }

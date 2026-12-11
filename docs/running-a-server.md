@@ -2,18 +2,24 @@
 
 An Electuary server lets anyone's light wallet follow the Scruple chain, the way an Electrum server does for Bitcoin. Unlike an Electrum server, it never learns which addresses a wallet owns, so you can serve strangers without holding a record of their coins. Wallets check each server against the others, so every extra server run by someone new makes the whole network harder to fool.
 
-This guide sets up a server on a Linux machine with a domain name, using Caddy for HTTPS.
+This guide sets up a server on a Linux machine with a domain name, using Caddy for HTTPS. Ready-made files for each step are in [`deploy/`](../deploy/).
 
 ## What you need
 
-- A Scruple node, fully synced and running on the same machine. The server reads the chain and mempool from it over RPC.
-- A domain or subdomain pointing at the machine, such as `electuary.example.com`.
-- Ports 80 and 443 open, for Caddy to get a certificate and serve wallets.
-- A few megabytes of disk for the server's chain file today, growing with the chain, and a little memory per connected wallet.
+- **A machine.** 2 vCPUs, 2 GB of RAM and 20 to 40 GB of SSD is plenty today: the node needs about 256 MB to validate blocks, and the server and Caddy need far less. Linux on x86-64 or ARM64 both work. On a smaller machine, use the release binaries or the container image rather than compiling.
+- **A Scruple node,** fully synced and running on the same machine, without `--prune`: wallets download old blocks through the server, so the node must keep them.
+- **A domain or subdomain** pointing at the machine, such as `electuary.example.com`.
+- **Ports 80 and 443** open, for Caddy to get a certificate and serve wallets.
 
-## 1. Run the server
+## 1. Get the server
 
-Build it with `cargo build --release -p electuary-server`, then start it next to your node:
+Pick one:
+
+- Download `electuary` from the [releases page](https://github.com/Letdown2491/electuary/releases), and check it against `SHA256SUMS`.
+- Pull the container image: `docker pull ghcr.io/letdown2491/electuary:latest`.
+- Build it with `cargo build --release -p electuary-server`.
+
+## 2. Run it
 
 ```bash
 electuary --network mainnet \
@@ -25,14 +31,17 @@ electuary --network mainnet \
 
 Keep `--listen` on `127.0.0.1`, so wallets only reach the server through Caddy. `--trust-proxy` tells it to read each wallet's address from the header Caddy adds; without it, every wallet would look like Caddy and share one set of limits. Never use `--trust-proxy` when the server is reachable directly, because then wallets could pick their own address and slip past the limits.
 
+Every option can also be set with an environment variable, such as `ELECTUARY_RPC_COOKIE` or `ELECTUARY_TRUST_PROXY=true`; `electuary --help` lists them all.
+
 The first start reads the whole chain from the node, which takes a few minutes. After that, the server saves its chain to `~/.local/share/electuary/server/` (or `--data-dir`), and restarts only fetch what's new.
 
-## 2. Put Caddy in front
+## 3. Put Caddy in front
 
 Install [Caddy](https://caddyserver.com/docs/install) and give it this `/etc/caddy/Caddyfile`:
 
 ```text
 electuary.example.com {
+    encode zstd gzip
     reverse_proxy 127.0.0.1:8750
 }
 ```
@@ -42,47 +51,36 @@ Caddy gets a certificate on its own, passes the live stream's WebSocket through,
 Check it from another machine:
 
 ```bash
-curl -sf https://electuary.example.com/v1/status | wc -c   # about 100 bytes
+curl -s https://electuary.example.com/health
 electuary-wallet restore --server https://electuary.example.com
 ```
 
 If you prefer nginx, proxy to the same port, pass `Upgrade` and `Connection` headers for `/v1/stream`, set `X-Forwarded-For` to `$remote_addr`, and turn off its access log.
 
-## 3. Keep it running
+## 4. Keep it running
 
-A systemd unit, assuming the server runs as a user called `electuary` that can read the node's cookie:
+Either:
 
-```ini
-[Unit]
-Description=Electuary light wallet server
-After=network-online.target
-
-[Service]
-User=electuary
-ExecStart=/usr/local/bin/electuary --network mainnet --rpc-cookie /var/lib/scruple/.cookie --listen 127.0.0.1:8750 --trust-proxy
-Restart=on-failure
-NoNewPrivileges=true
-ProtectSystem=strict
-ProtectHome=read-only
-ReadWritePaths=/home/electuary/.local/share/electuary
-PrivateTmp=true
-
-[Install]
-WantedBy=multi-user.target
-```
+- **systemd:** copy [`deploy/electuary.service`](../deploy/electuary.service) to `/etc/systemd/system/`, adjust the cookie path, and run `systemctl enable --now electuary`. It runs as a user called `electuary`, who must be able to read the node's `.cookie`.
+- **Docker Compose:** [`deploy/compose.yml`](../deploy/compose.yml) runs the server and Caddy together next to a node on the host. Set `ELECTUARY_DOMAIN` and `NODE_DATA_DIR` in a `.env` file beside it, then `docker compose -f deploy/compose.yml up -d`.
 
 The server logs only startup, new tips, reorgs and errors. It never logs addresses, IP addresses or requests.
+
+## Monitoring
+
+- **`/health`** answers `200` with a small JSON summary while the server is following its node, and `503` when it isn't, for uptime checks and container health checks.
+- **`/metrics`** serves Prometheus metrics: the tip height, mempool size, fee estimates, open streams, requests served and refused, and node errors. It's off unless you pass `--metrics-listen 127.0.0.1:9750`, and it runs on its own address so it can't reach the internet through Caddy by accident. Every metric is a total; none says anything about a particular wallet.
 
 ## Limits
 
 Each wallet is counted by its IP address, or by its /64 for IPv6. Addresses are held in memory only while a wallet is near a limit, and are never written anywhere.
 
-| What | Limit per wallet |
-| --- | --- |
-| Status, headers, filters, pages and mempool | Bursts of 300, then 50 a second |
-| Block downloads | Bursts of 100, then 10 a second |
-| Transactions and fee bumps | Bursts of 10, then one every 5 seconds |
-| Live streams | 4 at once (`--max-streams-per-ip`) |
+| What | Limit per wallet | Option |
+| --- | --- | --- |
+| Status, headers, filters, pages and mempool | Bursts of 300, then 50 a second | `--requests-per-sec` |
+| Block downloads | Bursts of 100, then 10 a second | `--blocks-per-sec` |
+| Transactions and fee bumps | Bursts of 10, then one every 5 seconds | `--seconds-per-submission` |
+| Live streams | 4 at once | `--max-streams-per-ip` |
 
 The server also caps live streams in total (`--max-streams`, 2,000 by default) and sends at most 16 block requests to the node at once. A wallet that goes over a limit gets `429 Too Many Requests` with a `Retry-After` time, and `electuary-wallet` waits and retries on its own. A normal wallet, even restoring from scratch, stays well inside these limits.
 

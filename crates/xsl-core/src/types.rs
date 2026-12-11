@@ -485,3 +485,63 @@ impl Block {
         Self::compute_merkle_root(&self.transactions) == self.header.merkle_root
     }
 }
+
+/// Most shrink proofs one fee bump may carry.
+pub const MAX_RBF_SHRINK_PROOFS: u64 = 4;
+
+/// What a shrink proof signs: that the owner of an output in `old_txid` agrees to it being
+/// reduced or removed in `new_txid`.
+pub fn rbf_shrink_sighash(old_txid: &Hash32, new_txid: &Hash32) -> Hash32 {
+    let mut data = [0u8; 64];
+    data[..32].copy_from_slice(old_txid);
+    data[32..].copy_from_slice(new_txid);
+    blake3_domain(b"scruple-rbf-shrink-v1", &data)
+}
+
+/// Proof that the owner of an output agrees to a fee bump shrinking it. Never stored on chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RbfShrinkProof {
+    /// The transaction being replaced.
+    pub old_txid: Hash32,
+    /// The output owner's signature over [`rbf_shrink_sighash`].
+    pub auth: TxAuth,
+}
+
+/// A fee bump: the replacement transaction and any shrink proofs it needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TxBump {
+    /// The replacement.
+    pub tx: Transaction,
+    /// One proof per output of the old transaction that the replacement shrinks or drops.
+    pub shrink_proofs: Vec<RbfShrinkProof>,
+}
+
+impl TxBump {
+    /// Scruple's encoding: `tx || varint(count) || (old_txid || auth)*`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.tx.to_bytes();
+        write_varint(&mut out, self.shrink_proofs.len() as u64);
+        for p in &self.shrink_proofs {
+            out.extend_from_slice(&p.old_txid);
+            p.auth.encode(&mut out);
+        }
+        out
+    }
+
+    /// Decode strictly.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let mut r = Reader::new(bytes);
+        let tx = Transaction::decode(&mut r)?;
+        let n = r.varint_max(MAX_RBF_SHRINK_PROOFS)?;
+        let shrink_proofs = (0..n)
+            .map(|_| {
+                Ok(RbfShrinkProof {
+                    old_txid: r.array()?,
+                    auth: TxAuth::decode(&mut r)?,
+                })
+            })
+            .collect::<Result<_, DecodeError>>()?;
+        r.finish()?;
+        Ok(Self { tx, shrink_proofs })
+    }
+}

@@ -1,0 +1,29 @@
+# systemd unit for the Electuary server, running as a user called `electuary` that can read the
+# node's .cookie. Install the binary at /usr/local/bin/electuary.
+[Unit]
+Description=Electuary light wallet server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=electuary
+Environment=ELECTUARY_NETWORK=mainnet
+Environment=ELECTUARY_RPC_COOKIE=/var/lib/scruple/.cookie
+Environment=ELECTUARY_DATA_DIR=/var/lib/electuary
+Environment=ELECTUARY_LISTEN=127.0.0.1:8750
+Environment=ELECTUARY_TRUST_PROXY=true
+ExecStart=/usr/local/bin/electuary
+Restart=on-failure
+StateDirectory=electuary
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

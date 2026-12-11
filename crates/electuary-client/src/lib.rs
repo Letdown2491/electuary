@@ -8,15 +8,17 @@
 //! The crate does no file or network I/O of its own: apps implement [`Server`] for their
 //! transport (two methods, `get` and `post`) and store [`WalletState`] themselves, so it can run natively and in WASM.
 
+pub mod bump;
 pub mod send;
 pub mod server;
 pub mod state;
 pub mod sync;
 
+pub use bump::{build_bump, FeeBump};
 pub use send::{build_payment, Amount, Payment};
 pub use server::Server;
 pub use state::{Balance, HistoryEntry, WalletState};
-pub use sync::{match_batch, sync, BatchMatch, Progress, SyncOptions, SyncReport};
+pub use sync::{alert_concerns, match_batch, sync, BatchMatch, Progress, SyncOptions, SyncReport};
 
 /// A wallet error, with a message meant for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,3 +38,13 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// The address hash of the wallet's key at `index`, which must already be derived.
+pub(crate) fn key_hash(state: &state::WalletState, index: u32) -> Result<xsl_core::Hash32, Error> {
+    state
+        .keys
+        .iter()
+        .find(|k| k.index == index)
+        .map(state::KeyEntry::addr_hash)
+        .ok_or_else(|| Error::new("no change address derived; sync first"))
+}

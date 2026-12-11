@@ -10,8 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::{Parser, Subcommand};
 use electuary_client::state::{PendingTx, WalletState};
 use electuary_client::{
-    build_payment, match_batch, server, sync, Amount, BatchMatch, Error, Progress, Server,
-    SyncOptions,
+    alert_concerns, build_bump, build_payment, match_batch, server, sync, Amount, BatchMatch,
+    Error, Progress, Server, SyncOptions,
 };
 use electuary_protocol::StreamMessage;
 use rand_core::{OsRng, RngCore};
@@ -19,6 +19,7 @@ use xsl_core::address::{format_address, parse_address};
 use xsl_core::keys::{phrase_from_entropy, MasterSeed};
 use xsl_core::params::{Network, GRAINS_PER_XSL};
 use xsl_core::types::Transaction;
+use xsl_core::Hash32;
 
 use crate::http::HttpServer;
 use crate::store::Contents;
@@ -94,6 +95,18 @@ enum Command {
         /// Replace the list with these URLs.
         #[arg(long = "set")]
         set: Vec<String>,
+    },
+    /// Raise the fee of a sent transaction that's stuck, so it confirms sooner. Payments to
+    /// others stay exactly as they were; the extra comes from your change or your other coins.
+    Bump {
+        /// The pending transaction's txid, as `send` or `history` shows it.
+        txid: String,
+        /// New fee rate in grains per byte. By default, the smallest raise nodes accept.
+        #[arg(long, default_value_t = 1)]
+        fee_rate: u64,
+        /// Don't ask for confirmation.
+        #[arg(long)]
+        yes: bool,
     },
     /// Forget sent transactions that haven't confirmed, so their coins can be spent again.
     ForgetPending,
@@ -491,6 +504,55 @@ async fn main() {
             println!("forgot {n} pending transactions");
         }
         Command::Watch => watch(Session::open(&cli, network)).await,
+        Command::Bump {
+            txid,
+            fee_rate,
+            yes,
+        } => {
+            let old: Hash32 = hex::decode(txid)
+                .ok()
+                .and_then(|b| b.try_into().ok())
+                .unwrap_or_else(|| fail("give the txid as 64 hex characters"));
+            let mut s = Session::open(&cli, network);
+            s.sync().await;
+            let fb = build_bump(&s.contents.state, &s.seed(), &old, *fee_rate, &mut OsRng)
+                .unwrap_or_else(|e| fail(e));
+            let raw = fb.bump.to_bytes();
+            let size = fb.bump.tx.to_bytes().len();
+            println!(
+                "Raise the fee from {} to {} ({} bytes){}",
+                xsl(fb.old_fee),
+                xsl(fb.fee),
+                size,
+                if fb.added_coins > 0 {
+                    format!(", adding {} of your coins", fb.added_coins)
+                } else {
+                    ", taken from your change".to_string()
+                }
+            );
+            if !yes && !ask("Bump it?") {
+                fail("cancelled");
+            }
+            let mut accepted = Vec::new();
+            for server in s.servers() {
+                match server::submit_bump(&server, &raw).await {
+                    Ok(_) => accepted.push(server.label()),
+                    Err(e) => eprintln!("warning: {e}"),
+                }
+            }
+            if accepted.is_empty() {
+                fail("no server accepted the bump; the old transaction still stands");
+            }
+            s.contents
+                .state
+                .replace_pending(&old, fb.bump.tx.to_bytes(), now());
+            s.save();
+            println!(
+                "bumped: new txid {} (accepted by {})",
+                hex::encode(fb.bump.tx.txid()),
+                accepted.join(", ")
+            );
+        }
     }
 }
 
@@ -539,6 +601,11 @@ async fn watch(mut s: Session) -> ! {
                         if let Err(e) = s.try_sync().await {
                             eprintln!("warning: {e}");
                         }
+                    }
+                }
+                StreamMessage::DsProofAlert(a) => {
+                    if let Some(msg) = alert_concerns(&s.contents.state, &a) {
+                        eprintln!("warning: {msg}");
                     }
                 }
                 StreamMessage::Evict(txids) => {

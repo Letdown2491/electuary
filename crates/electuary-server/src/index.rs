@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use electuary_protocol::{
-    BatchBody, BlockEntry, Fees, MempoolBatch, StreamMessage, FULL_BATCH_LIMIT,
+    BatchBody, BlockEntry, DsProofAlert, Fees, MempoolBatch, StreamMessage, FULL_BATCH_LIMIT,
 };
 use serde_json::json;
 use tokio::sync::broadcast;
@@ -49,6 +49,12 @@ pub struct Index {
     /// Batch ids in order, each with its txids.
     pub batches: Vec<(u64, Vec<Hash32>)>,
     pub fees: Fees,
+    /// Double-spend attempts the node currently knows of.
+    pub alerts: Vec<DsProofAlert>,
+    /// When the node last answered a full poll.
+    pub last_poll: Option<std::time::Instant>,
+    /// Polls that failed, for metrics.
+    pub node_errors: u64,
 }
 
 impl Index {
@@ -64,6 +70,9 @@ impl Index {
                 normal: MIN_RELAY_FEE_PER_BYTE,
                 priority: MIN_RELAY_FEE_PER_BYTE,
             },
+            alerts: Vec::new(),
+            last_poll: None,
+            node_errors: 0,
         }
     }
 
@@ -413,6 +422,48 @@ async fn sync_mempool(
     Ok(())
 }
 
+fn parse_outpoint(s: &str) -> Option<xsl_core::types::OutPoint> {
+    let mut parts = s.split(':');
+    let op = xsl_core::types::OutPoint {
+        height: parts.next()?.parse().ok()?,
+        tx_index: parts.next()?.parse().ok()?,
+        out_index: parts.next()?.parse().ok()?,
+    };
+    parts.next().is_none().then_some(op)
+}
+
+/// Pick up the node's double-spend proofs and announce new ones. The node only reports a
+/// summary of each, so that's what wallets get.
+async fn sync_alerts(rpc: &Rpc, index: &SharedIndex, stream: &Stream) -> Result<(), String> {
+    let resp = rpc.call("dsproofs", json!({})).await?;
+    let alerts: Vec<DsProofAlert> = resp
+        .as_array()
+        .ok_or("node dsproofs isn't a list")?
+        .iter()
+        .filter_map(|p| {
+            Some(DsProofAlert {
+                outpoint: parse_outpoint(p["outpoint"].as_str()?)?,
+                original_txid: hash_from_hex(p["original_txid"].as_str()?).ok()?,
+                conflicting_txid: hash_from_hex(p["conflicting_txid"].as_str()?).ok()?,
+            })
+        })
+        .collect();
+    let new: Vec<DsProofAlert> = {
+        let mut idx = index.write().unwrap();
+        let new = alerts
+            .iter()
+            .filter(|a| !idx.alerts.contains(a))
+            .cloned()
+            .collect();
+        idx.alerts = alerts;
+        new
+    };
+    for a in new {
+        send(stream, StreamMessage::DsProofAlert(a));
+    }
+    Ok(())
+}
+
 /// Follow the node forever, polling once a second.
 pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: ChainFile) {
     let mut last_error = String::new();
@@ -428,16 +479,22 @@ pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: Cha
                 };
                 send(&stream, StreamMessage::Fees(fees));
             }
-            sync_mempool(&rpc, &index, &stream, &confirmed).await
+            sync_mempool(&rpc, &index, &stream, &confirmed).await?;
+            sync_alerts(&rpc, &index, &stream).await
         }
         .await;
         match result {
-            Ok(()) => last_error.clear(),
-            Err(e) if e != last_error => {
-                eprintln!("error: {e}");
-                last_error = e;
+            Ok(()) => {
+                last_error.clear();
+                index.write().unwrap().last_poll = Some(std::time::Instant::now());
             }
-            Err(_) => {}
+            Err(e) => {
+                index.write().unwrap().node_errors += 1;
+                if e != last_error {
+                    eprintln!("error: {e}");
+                    last_error = e;
+                }
+            }
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }

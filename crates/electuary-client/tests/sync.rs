@@ -5,8 +5,9 @@ use std::cell::RefCell;
 use electuary_client::state::WalletState;
 use electuary_client::{build_payment, sync, Amount, Error, Server, SyncOptions, SyncReport};
 use electuary_protocol::{
-    encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool, encode_tx_list,
-    published_bundles, BatchBody, BlockEntry, Fees, MempoolBatch, Page, Status, Tip, PAGE_SIZE,
+    encode_alerts, encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool,
+    encode_tx_list, published_bundles, BatchBody, BlockEntry, DsProofAlert, Fees, MempoolBatch,
+    Page, Status, Tip, PAGE_SIZE,
 };
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
@@ -30,6 +31,7 @@ struct Mock {
     name: &'static str,
     blocks: RefCell<Vec<Block>>,
     mempool: RefCell<Vec<(u64, Vec<Transaction>)>>,
+    alerts: RefCell<Vec<DsProofAlert>>,
     /// Height whose filter is served without its first element.
     omit_at: Option<u64>,
     /// Requests served, for checking what the wallet asked for.
@@ -42,6 +44,7 @@ impl Mock {
             name,
             blocks: RefCell::new(blocks),
             mempool: RefCell::new(Vec::new()),
+            alerts: RefCell::new(Vec::new()),
             omit_at: None,
             log: RefCell::new(Vec::new()),
         }
@@ -167,6 +170,7 @@ impl Mock {
                 .iter()
                 .find(|b| hex::encode(b.header.block_hash()) == parts[1])
                 .map(Block::to_bytes),
+            "dsproofs" => Some(encode_alerts(&self.alerts.borrow())),
             "mempool" => {
                 let pool = self.mempool.borrow();
                 match num(1) {
@@ -442,7 +446,8 @@ fn long_chains_sync_from_bundles_then_pages() {
             "/v1/filters/0",
             "/v1/page/10",
             "/v1/page/11",
-            "/v1/mempool"
+            "/v1/mempool",
+            "/v1/dsproofs"
         ]
     );
 
@@ -581,4 +586,88 @@ fn the_chain_with_more_work_wins_over_the_longer_one() {
         .warnings
         .iter()
         .any(|w| w.starts_with("following heavy")));
+}
+
+#[test]
+fn double_spend_alerts_on_the_wallets_coins_are_shown() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
+    push_block(&mut chain, STRANGER, vec![]);
+    let server = Mock::new("honest", chain);
+    let alert = |height| DsProofAlert {
+        outpoint: xsl_core::types::OutPoint {
+            height,
+            tx_index: 0,
+            out_index: 0,
+        },
+        original_txid: [1; 32],
+        conflicting_txid: [2; 32],
+    };
+    // Block 2's coinbase isn't the wallet's, so only the first alert concerns it.
+    *server.alerts.borrow_mut() = vec![alert(1), alert(2)];
+    let mut state = WalletState::new(NET);
+    let report = run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    let found: Vec<&String> = report
+        .warnings
+        .iter()
+        .filter(|w| w.starts_with("double-spend attempt"))
+        .collect();
+    assert_eq!(found.len(), 1, "{:?}", report.warnings);
+    assert!(found[0].ends_with("spend coin 1:0:0; don't count on either until one confirms"));
+}
+
+#[test]
+fn fee_bumps_keep_the_payment_and_pay_more() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
+    for _ in 0..NET.coinbase_maturity() {
+        push_block(&mut chain, STRANGER, vec![]);
+    }
+    let server = Mock::new("honest", chain);
+    let mut state = WalletState::new(NET);
+    run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    let to = Address {
+        network: Some(NET),
+        version: 1,
+        hash: STRANGER,
+    };
+    let mut rng = ChaCha20Rng::from_seed([4u8; 32]);
+    let pay = build_payment(&state, &seed, &to, Amount::Exact(30_000_000), 1, &mut rng).unwrap();
+    state.pending.push(electuary_client::state::PendingTx {
+        raw: pay.tx.to_bytes(),
+        sent_at: 0,
+    });
+
+    let fb = electuary_client::build_bump(&state, &seed, &pay.tx.txid(), 4, &mut rng).unwrap();
+    let new = &fb.bump.tx;
+    let size = new.to_bytes().len() as u64;
+    assert!(
+        fb.fee > fb.old_fee && fb.fee >= 4 * size,
+        "{} for {size} bytes",
+        fb.fee
+    );
+    assert_eq!(fb.added_coins, 0);
+    assert_eq!(new.inputs, pay.tx.inputs);
+    assert!(new
+        .outputs
+        .iter()
+        .any(|o| o.addr_hash == STRANGER && o.amount == 30_000_000));
+    assert_eq!(
+        fb.bump.shrink_proofs.len(),
+        1,
+        "the change shrank, so it needs a proof"
+    );
+    let decoded = xsl_core::types::TxBump::from_bytes(&fb.bump.to_bytes()).unwrap();
+    assert_eq!(decoded, fb.bump);
+
+    // Once replaced, the bump is what's pending, and the old one can't be bumped again.
+    state.replace_pending(&pay.tx.txid(), new.to_bytes(), 1);
+    assert_eq!(state.pending.len(), 1);
+    assert!(electuary_client::build_bump(&state, &seed, &pay.tx.txid(), 8, &mut rng).is_err());
+    assert_eq!(
+        state.balance().unwrap().incoming,
+        BLOCK_REWARD - 30_000_000 - fb.fee
+    );
 }

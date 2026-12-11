@@ -5,7 +5,7 @@
 
 use xsl_core::codec::{write_varint, DecodeError, Reader};
 use xsl_core::filter::{BUNDLE_SIZE, FILTER_TYPE_V1, FINALITY_DEPTH};
-use xsl_core::types::BlockHeader;
+use xsl_core::types::{BlockHeader, OutPoint};
 use xsl_core::Hash32;
 
 /// Blocks per page.
@@ -359,6 +359,59 @@ pub fn decode_mempool(bytes: &[u8]) -> Result<Vec<MempoolBatch>, DecodeError> {
     decode_all(bytes, |r| read_list(r, MempoolBatch::decode))
 }
 
+/// The node saw a transaction spend a coin that an unconfirmed transaction already spends: a
+/// double-spend attempt. It's the node's summary of a `DoubleSpendProof`, which wallets can't
+/// verify, so they treat it as a warning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DsProofAlert {
+    /// The coin spent twice.
+    pub outpoint: OutPoint,
+    /// The transaction the node saw first.
+    pub original_txid: Hash32,
+    /// The transaction that tried to spend the same coin.
+    pub conflicting_txid: Hash32,
+}
+
+impl DsProofAlert {
+    fn encode(&self, out: &mut Vec<u8>) {
+        write_varint(out, self.outpoint.height);
+        write_varint(out, u64::from(self.outpoint.tx_index));
+        write_varint(out, u64::from(self.outpoint.out_index));
+        out.extend_from_slice(&self.original_txid);
+        out.extend_from_slice(&self.conflicting_txid);
+    }
+
+    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        let height = r.varint()?;
+        let tx_index = r.varint_max(u64::from(u32::MAX))? as u32;
+        let out_index = r.varint_max(u64::from(u32::MAX))? as u32;
+        Ok(Self {
+            outpoint: OutPoint {
+                height,
+                tx_index,
+                out_index,
+            },
+            original_txid: r.array()?,
+            conflicting_txid: r.array()?,
+        })
+    }
+}
+
+/// Encode `GET /v1/dsproofs`.
+pub fn encode_alerts(alerts: &[DsProofAlert]) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_varint(&mut out, alerts.len() as u64);
+    for a in alerts {
+        a.encode(&mut out);
+    }
+    out
+}
+
+/// Decode `GET /v1/dsproofs`.
+pub fn decode_alerts(bytes: &[u8]) -> Result<Vec<DsProofAlert>, DecodeError> {
+    decode_all(bytes, |r| read_list(r, DsProofAlert::decode))
+}
+
 /// A message on the live stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamMessage {
@@ -388,6 +441,8 @@ pub enum StreamMessage {
     Bump(Vec<u8>),
     /// `0x08`: new fee estimates.
     Fees(Fees),
+    /// `0x09`: the node's summary of a double-spend attempt.
+    DsProofAlert(DsProofAlert),
     /// A message this implementation doesn't know, which wallets ignore.
     Unknown {
         /// Its version byte.
@@ -443,6 +498,10 @@ impl StreamMessage {
                 out[1] = 0x08;
                 f.encode(&mut out);
             }
+            Self::DsProofAlert(a) => {
+                out[1] = 0x09;
+                a.encode(&mut out);
+            }
             Self::Unknown { version, kind } => {
                 out[0] = *version;
                 out[1] = *kind;
@@ -479,6 +538,7 @@ impl StreamMessage {
             0x06 => Ok(Self::DsProof(rest.to_vec())),
             0x07 => Ok(Self::Bump(rest.to_vec())),
             0x08 => decode_all(rest, Fees::decode).map(Self::Fees),
+            0x09 => decode_all(rest, DsProofAlert::decode).map(Self::DsProofAlert),
             _ => Ok(Self::Unknown { version, kind }),
         }
     }
@@ -534,6 +594,15 @@ mod tests {
             StreamMessage::DsProof(vec![1, 2]),
             StreamMessage::Bump(vec![3]),
             StreamMessage::Fees(status.fees),
+            StreamMessage::DsProofAlert(DsProofAlert {
+                outpoint: OutPoint {
+                    height: 1_500,
+                    tx_index: 3,
+                    out_index: 1,
+                },
+                original_txid: [7; 32],
+                conflicting_txid: [8; 32],
+            }),
         ];
         for m in messages {
             let bytes = m.to_bytes();
@@ -580,6 +649,16 @@ mod tests {
         assert_eq!(decode_checkpoints(&encode_checkpoints(&cps)).unwrap(), cps);
         let txs = vec![vec![1u8, 2], vec![3u8]];
         assert_eq!(decode_tx_list(&encode_tx_list(&txs)).unwrap(), txs);
+        let alerts = vec![DsProofAlert {
+            outpoint: OutPoint {
+                height: 9,
+                tx_index: 0,
+                out_index: 2,
+            },
+            original_txid: [1; 32],
+            conflicting_txid: [2; 32],
+        }];
+        assert_eq!(decode_alerts(&encode_alerts(&alerts)).unwrap(), alerts);
         // A count larger than the input can hold is rejected before allocating.
         assert!(decode_checkpoints(&[0xff, 0xff, 0xff, 0x7f]).is_err());
     }

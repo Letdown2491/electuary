@@ -6,8 +6,8 @@
 //! downloads, which the sync mixes with decoys, and transaction submission.
 
 use electuary_protocol::{
-    decode_checkpoints, decode_filter_bundle, decode_filter_header, decode_header_bundle,
-    decode_mempool, decode_tx_list, MempoolBatch, Page, Status,
+    decode_alerts, decode_checkpoints, decode_filter_bundle, decode_filter_header,
+    decode_header_bundle, decode_mempool, decode_tx_list, DsProofAlert, MempoolBatch, Page, Status,
 };
 use xsl_core::types::BlockHeader;
 use xsl_core::Hash32;
@@ -85,6 +85,12 @@ pub async fn mempool<S: Server>(s: &S) -> Result<Vec<MempoolBatch>, Error> {
 pub async fn mempool_batch<S: Server>(s: &S, batch_id: u64) -> Result<Vec<Vec<u8>>, Error> {
     let raw = s.get(&format!("/v1/mempool/{batch_id}")).await?;
     decode_tx_list(&raw).map_err(|e| bad(s, "mempool batch", e))
+}
+
+/// Double-spend attempts the server's node knows of.
+pub async fn dsproofs<S: Server>(s: &S) -> Result<Vec<DsProofAlert>, Error> {
+    let raw = s.get("/v1/dsproofs").await?;
+    decode_alerts(&raw).map_err(|e| bad(s, "double-spend list", e))
 }
 
 fn txid<S: Server>(s: &S, raw: &[u8]) -> Result<Hash32, Error> {

@@ -10,6 +10,7 @@
 //! server and the wallet use.
 
 pub mod address;
+pub mod check;
 pub mod codec;
 pub mod filter;
 pub mod keys;

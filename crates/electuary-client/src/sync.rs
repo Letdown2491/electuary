@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use electuary_protocol::{published_bundles, BatchBody, MempoolBatch, Status, PAGE_SIZE};
+use electuary_protocol::{
+    published_bundles, BatchBody, DsProofAlert, MempoolBatch, Status, PAGE_SIZE,
+};
 use rand_core::RngCore;
 use xsl_core::filter::{
     block_filter, filter_hash, filter_header, filter_matches_any, mempool_filter_key, BUNDLE_SIZE,
@@ -811,8 +813,47 @@ pub async fn sync<S: Server>(
             .warnings
             .push(format!("couldn't check unconfirmed transactions: {e}")),
     }
+    // Double-spend attempts against the wallet's coins or unconfirmed transactions.
+    match server::dsproofs(primary).await {
+        Ok(alerts) => report
+            .warnings
+            .extend(alerts.iter().filter_map(|a| alert_concerns(state, a))),
+        Err(e) => report
+            .warnings
+            .push(format!("couldn't check for double-spends: {e}")),
+    }
     report.tip_height = state.tip_height().unwrap_or(0);
     Ok(report)
+}
+
+/// If a double-spend alert touches this wallet, say how, for showing to the user.
+pub fn alert_concerns(state: &WalletState, alert: &DsProofAlert) -> Option<String> {
+    let ours = |txid: &Hash32| {
+        state
+            .pending
+            .iter()
+            .map(|p| &p.raw)
+            .chain(&state.unconfirmed)
+            .filter_map(|raw| Transaction::from_bytes(raw).ok())
+            .any(|t| t.txid() == *txid)
+    };
+    let coin = state
+        .coins()
+        .iter()
+        .any(|c| c.outpoint == Some(alert.outpoint));
+    let short = |t: &Hash32| hex::encode(&t[..8]);
+    if coin || ours(&alert.original_txid) || ours(&alert.conflicting_txid) {
+        Some(format!(
+            "double-spend attempt: transactions {} and {} both spend coin {}:{}:{}; don't count on either until one confirms",
+            short(&alert.original_txid),
+            short(&alert.conflicting_txid),
+            alert.outpoint.height,
+            alert.outpoint.tx_index,
+            alert.outpoint.out_index
+        ))
+    } else {
+        None
+    }
 }
 
 /// What a mempool batch from the live stream means for the wallet.

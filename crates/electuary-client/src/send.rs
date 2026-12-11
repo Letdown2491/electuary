@@ -32,19 +32,10 @@ pub struct Payment {
     pub change: u64,
 }
 
-/// Build and sign a payment of `amount` to `to` at `fee_rate` grains per byte.
-pub fn build_payment(
-    state: &WalletState,
-    seed: &MasterSeed,
-    to: &Address,
-    amount: Amount,
-    fee_rate: u64,
-    rng: &mut (impl RngCore + CryptoRng),
-) -> Result<Payment, Error> {
-    let fee_rate = fee_rate.max(MIN_RELAY_FEE_PER_BYTE);
+/// Confirmed, mature, unspent single-key coins, largest first, with their key indices.
+pub(crate) fn spendable_coins(state: &WalletState) -> Result<Vec<(Coin, u32)>, Error> {
     let maturity = state.network()?.coinbase_maturity();
     let next_height = state.tip_height().map_or(0, |h| h + 1);
-
     let mut spendable: Vec<(Coin, u32)> = state
         .coins()
         .into_iter()
@@ -65,6 +56,48 @@ pub fn build_payment(
         })
         .collect();
     spendable.sort_by_key(|a| std::cmp::Reverse(a.0.spent.output.amount));
+    Ok(spendable)
+}
+
+/// Sign `tx`, whose inputs spend `ordered`, with the wallet's keys.
+pub(crate) fn sign_with_wallet(
+    state: &WalletState,
+    seed: &MasterSeed,
+    tx: &mut Transaction,
+    ordered: &[Coin],
+    rng: &mut (impl RngCore + CryptoRng),
+) -> Result<(), Error> {
+    let by_addr = state.address_index();
+    let mut keys: Vec<KeyPair> = Vec::new();
+    for coin in ordered {
+        let addr = coin.spent.output.addr_hash;
+        if !keys.iter().any(|k| k.address_hash() == addr) {
+            let index = *by_addr
+                .get(&addr)
+                .ok_or_else(|| Error::new("a coin to spend isn't the wallet's"))?;
+            keys.push(seed.key_at(index));
+        }
+    }
+    sign_spend(
+        tx,
+        ordered,
+        |addr| keys.iter().find(|k| k.address_hash() == *addr),
+        rng,
+    )
+    .map_err(Error::new)
+}
+
+/// Build and sign a payment of `amount` to `to` at `fee_rate` grains per byte.
+pub fn build_payment(
+    state: &WalletState,
+    seed: &MasterSeed,
+    to: &Address,
+    amount: Amount,
+    fee_rate: u64,
+    rng: &mut (impl RngCore + CryptoRng),
+) -> Result<Payment, Error> {
+    let fee_rate = fee_rate.max(MIN_RELAY_FEE_PER_BYTE);
+    let spendable = spendable_coins(state)?;
 
     let recipient = |amount: u64| Output {
         addr_version: to.version,
@@ -147,22 +180,7 @@ pub fn build_payment(
     };
 
     let (mut tx, ordered) = unsigned_spend(selected, outputs);
-    let by_addr = state.address_index();
-    let mut keys: Vec<KeyPair> = Vec::new();
-    for coin in &ordered {
-        let addr = coin.spent.output.addr_hash;
-        if !keys.iter().any(|k| k.address_hash() == addr) {
-            let index = by_addr[&addr];
-            keys.push(seed.key_at(index));
-        }
-    }
-    sign_spend(
-        &mut tx,
-        &ordered,
-        |addr| keys.iter().find(|k| k.address_hash() == *addr),
-        rng,
-    )
-    .map_err(Error::new)?;
+    sign_with_wallet(state, seed, &mut tx, &ordered, rng)?;
     Ok(Payment {
         tx,
         amount,

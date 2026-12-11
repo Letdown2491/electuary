@@ -220,6 +220,50 @@ fn signed_spends_pass_scruple_validation() {
     if let scruple::types::TxAuth::SingleSig { pubkey, sig } = &theirs.auth[0] {
         verify_signature(pubkey, &sighash, sig).expect("verifies");
     }
+
+    // Electuary's pre-check agrees with Scruple's validation, for the good spend and for
+    // broken ones.
+    use xsl_core::check::{check_spend, SpentCoin};
+    let maturity = params.coinbase_maturity;
+    let ours = |coinbase: bool| -> Vec<SpentCoin> {
+        ordered
+            .iter()
+            .map(|c| SpentCoin {
+                spent: c.spent.clone(),
+                coinbase,
+                height: c.outpoint.height,
+            })
+            .collect()
+    };
+    assert_eq!(check_spend(&tx, &ours(false), 100, maturity), Ok(1_000_000));
+
+    let mut forged = tx.clone();
+    if let xsl_core::types::TxAuth::SingleSig { sig, .. } = &mut forged.auth[0] {
+        sig[100] ^= 1;
+    }
+    assert!(check_spend(&forged, &ours(false), 100, maturity).is_err());
+    if let Ok(t) = STransaction::from_bytes(&forged.to_bytes()) {
+        assert!(ChainState::validate_tx(&params, &t, &utxos, 100).is_err());
+    }
+
+    // The same coins as unmatured coinbases: block 12's matures at 36.
+    let immature: HashMap<SOutPoint, SUtxo> = utxos
+        .iter()
+        .map(|(op, u)| {
+            let mut u = u.clone();
+            u.is_coinbase = true;
+            (*op, u)
+        })
+        .collect();
+    assert!(ChainState::validate_tx(&params, &theirs, &immature, 30).is_err());
+    assert!(check_spend(&tx, &ours(true), 30, maturity).is_err());
+    assert!(ChainState::validate_tx(&params, &theirs, &immature, 36).is_ok());
+    assert!(check_spend(&tx, &ours(true), 36, maturity).is_ok());
+
+    // A coin worth less than the node says changes the sighash, so the signatures fail.
+    let mut cheaper = ours(false);
+    cheaper[0].spent.output.amount -= 1;
+    assert!(check_spend(&tx, &cheaper, 100, maturity).is_err());
 }
 
 /// LWMA retargeting over chains with irregular, sometimes backwards timestamps.

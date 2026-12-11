@@ -1,0 +1,40 @@
+# Electuary and Caddy next to a Scruple node running on the same host.
+#
+# 1. Set ELECTUARY_DOMAIN in .env (for example electuary.example.com) and point its DNS here.
+# 2. Set NODE_DATA_DIR in .env to the node's data folder, which holds its .cookie.
+# 3. docker compose -f deploy/compose.yml up -d
+#
+# Both services use the host network, so Electuary can reach the node's RPC on 127.0.0.1 and
+# only Caddy faces the internet. The container runs as uid 10001; let it read the node's
+# .cookie, for example with a group both can use, or set `user:` to the node's uid.
+services:
+  electuary:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      ELECTUARY_NETWORK: mainnet
+      ELECTUARY_RPC: 127.0.0.1:18332
+      ELECTUARY_RPC_COOKIE: /node/.cookie
+      ELECTUARY_LISTEN: 127.0.0.1:8750
+      ELECTUARY_METRICS_LISTEN: 127.0.0.1:9750
+      ELECTUARY_TRUST_PROXY: "true"
+    volumes:
+      - electuary-data:/data
+      - ${NODE_DATA_DIR:?set NODE_DATA_DIR}:/node:ro
+
+  caddy:
+    image: docker.io/library/caddy:2
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      ELECTUARY_DOMAIN: ${ELECTUARY_DOMAIN:?set ELECTUARY_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  electuary-data:
+  caddy-data:
