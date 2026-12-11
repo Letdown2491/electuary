@@ -28,29 +28,92 @@ pub(crate) mod hex_bytes {
     pub fn deserialize<'de, D: Deserializer<'de>, T: TryFrom<Vec<u8>>>(
         d: D,
     ) -> Result<T, D::Error> {
-        let s = String::deserialize(d)?;
-        let bytes = hex::decode(&s).map_err(serde::de::Error::custom)?;
-        T::try_from(bytes).map_err(|_| serde::de::Error::custom("wrong length"))
+        from_hex(&String::deserialize(d)?)
+    }
+
+    /// Bytes of the right length from hex.
+    pub fn from_hex<T: TryFrom<Vec<u8>>, E: serde::de::Error>(s: &str) -> Result<T, E> {
+        let bytes = hex::decode(s).map_err(E::custom)?;
+        T::try_from(bytes).map_err(|_| E::custom("wrong length"))
     }
 }
 
-mod hex_list {
+/// The chain's block hashes and filters, which grow with every block, packed into one base64url
+/// string each: hashes back to back, and filters each after its varint length. That keeps the
+/// wallet file about a third the size of a list of hex strings. Lists of hex strings, as early
+/// versions wrote, still load.
+mod packed {
+    use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serializer};
+    use xsl_core::codec::{read_varint, write_varint};
+    use xsl_core::vault::{base64url_decode, base64url_encode};
+    use xsl_core::Hash32;
 
-    pub fn serialize<S: Serializer, T: AsRef<[u8]>>(v: &[T], s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(v.iter().map(hex::encode))
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Packed(String),
+        HexList(Vec<String>),
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>, T: TryFrom<Vec<u8>>>(
-        d: D,
-    ) -> Result<Vec<T>, D::Error> {
-        Vec::<String>::deserialize(d)?
-            .into_iter()
-            .map(|s| {
-                let bytes = hex::decode(&s).map_err(serde::de::Error::custom)?;
-                T::try_from(bytes).map_err(|_| serde::de::Error::custom("wrong length"))
-            })
-            .collect()
+    fn hex_list<T: TryFrom<Vec<u8>>, E: Error>(list: Vec<String>) -> Result<Vec<T>, E> {
+        list.iter().map(|s| super::hex_bytes::from_hex(s)).collect()
+    }
+
+    pub mod hashes {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(v: &[Hash32], s: S) -> Result<S::Ok, S::Error> {
+            s.serialize_str(&base64url_encode(v.as_flattened()))
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Hash32>, D::Error> {
+            match Stored::deserialize(d)? {
+                Stored::HexList(list) => hex_list(list),
+                Stored::Packed(text) => {
+                    let bytes = base64url_decode(&text).map_err(D::Error::custom)?;
+                    if bytes.len() % 32 != 0 {
+                        return Err(D::Error::custom("block hashes have a partial hash"));
+                    }
+                    Ok(bytes.as_chunks::<32>().0.to_vec())
+                }
+            }
+        }
+    }
+
+    /// Byte strings of any length: filters and raw transactions.
+    pub mod blobs {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(v: &[Vec<u8>], s: S) -> Result<S::Ok, S::Error> {
+            let mut out = Vec::with_capacity(v.iter().map(|f| f.len() + 2).sum());
+            for f in v {
+                write_varint(&mut out, f.len() as u64);
+                out.extend_from_slice(f);
+            }
+            s.serialize_str(&base64url_encode(&out))
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<u8>>, D::Error> {
+            match Stored::deserialize(d)? {
+                Stored::HexList(list) => hex_list(list),
+                Stored::Packed(text) => {
+                    let bytes = base64url_decode(&text).map_err(D::Error::custom)?;
+                    let mut rest = bytes.as_slice();
+                    let mut out = Vec::new();
+                    while !rest.is_empty() {
+                        let (len, used) = read_varint(rest).map_err(D::Error::custom)?;
+                        let f = usize::try_from(len)
+                            .ok()
+                            .and_then(|len| rest.get(used..used.checked_add(len)?))
+                            .ok_or_else(|| D::Error::custom("a filter runs past the end"))?;
+                        out.push(f.to_vec());
+                        rest = &rest[used + f.len()..];
+                    }
+                    Ok(out)
+                }
+            }
+        }
     }
 }
 
@@ -109,10 +172,10 @@ pub struct WalletState {
     #[serde(default)]
     pub birthday: Option<u64>,
     /// Hash of every block from [`WalletState::base`] to the synced tip.
-    #[serde(with = "hex_list")]
+    #[serde(with = "packed::hashes")]
     pub block_hashes: Vec<Hash32>,
     /// Every block's filter, from [`WalletState::base`] to the synced tip.
-    #[serde(with = "hex_list")]
+    #[serde(with = "packed::blobs")]
     pub filters: Vec<Vec<u8>>,
     /// Confirmed transactions involving the wallet, ordered by position on the chain.
     pub txs: Vec<WalletTx>,
@@ -120,7 +183,7 @@ pub struct WalletState {
     pub pending: Vec<PendingTx>,
     /// Other unconfirmed transactions involving the wallet, as of the last sync: payments to it,
     /// and spends made elsewhere with the same seed.
-    #[serde(default, with = "hex_list")]
+    #[serde(default, with = "packed::blobs")]
     pub unconfirmed: Vec<Vec<u8>>,
     /// Multisig vaults the wallet watches.
     #[serde(default)]
@@ -538,4 +601,37 @@ pub struct HistoryEntry {
     pub net: i128,
     /// Whether it's a coinbase.
     pub coinbase: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chain_packs_and_old_hex_lists_still_load() {
+        let mut state = WalletState::new(xsl_core::params::Network::Devnet);
+        state.block_hashes = vec![[1; 32], [2; 32], [3; 32]];
+        state.filters = vec![vec![], vec![7; 3], vec![9; 300]];
+        let json = serde_json::to_value(&state).unwrap();
+        assert!(json["block_hashes"].is_string() && json["filters"].is_string());
+        let back: WalletState = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(back.block_hashes, state.block_hashes);
+        assert_eq!(back.filters, state.filters);
+
+        let mut old = json.clone();
+        old["block_hashes"] = serde_json::json!(state
+            .block_hashes
+            .iter()
+            .map(hex::encode)
+            .collect::<Vec<_>>());
+        old["filters"] =
+            serde_json::json!(state.filters.iter().map(hex::encode).collect::<Vec<_>>());
+        let back: WalletState = serde_json::from_value(old).unwrap();
+        assert_eq!(back.block_hashes, state.block_hashes);
+        assert_eq!(back.filters, state.filters);
+
+        let mut bad = json;
+        bad["filters"] = serde_json::json!(xsl_core::vault::base64url_encode(&[5, 1, 2]));
+        assert!(serde_json::from_value::<WalletState>(bad).is_err());
+    }
 }

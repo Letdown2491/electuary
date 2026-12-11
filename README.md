@@ -2,7 +2,7 @@
 
 Electuary is a private light-wallet server and client library for [Scruple](https://github.com/scruple-money/scruple) (XSL). It lets wallets on phones, browsers and desktops follow the chain without running a full node, and without telling the server which addresses they own.
 
-> **Status:** a first working version for testing. The server and a command-line wallet work end to end, but the protocol will change and nothing has been audited. Don't trust it with more XSL than you can afford to lose.
+> **Status:** the first release, for testing. The server and a command-line wallet work end to end, and protocol v1 is settled, but nobody outside the project has audited the code. Don't trust it with more XSL than you can afford to lose.
 
 ## How it works
 
@@ -24,7 +24,7 @@ Electrum-style servers keep an index of every address and answer questions about
 | `crates/electuary-wallet` | `electuary-wallet`, a command-line light wallet built on `electuary-client`. |
 | `tools/scruple-compat` | Tests `xsl-core` against the `scruple` crate and generates the filter test vectors. |
 
-Specifications live in `docs/`. The compact block filter format is in [`docs/filters-v1.md`](./docs/filters-v1.md), with test vectors in `docs/vectors/`. The protocol between servers and wallets is in [`docs/protocol-v1.md`](./docs/protocol-v1.md).
+Specifications live in `docs/`. The compact block filter format is in [`docs/filters-v1.md`](./docs/filters-v1.md), and the protocol between servers and wallets is in [`docs/protocol-v1.md`](./docs/protocol-v1.md). Both have test vectors in `docs/vectors/`, each checked by an independent Python implementation in `tools/`.
 
 ## Trying it out
 
@@ -57,7 +57,7 @@ Multisig vaults made in Scruple's wallet can be added with `electuary-wallet vau
 
 `watch` stays connected to the server's live stream and prints your balance whenever it changes, including payments that haven't confirmed yet.
 
-The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. Give `--server` more than once to compare servers run by different people; with one server, the wallet can't tell whether it lies.
+The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. Give `--server` more than once to compare servers run by different people; with one server, the wallet can't tell whether it lies. Use `https://` for any server not on your own machine: the wallet warns about plain `http://`, which lets anyone on the network see which blocks it fetches.
 
 If a payment you sent is stuck, `electuary-wallet bump <txid> --fee-rate 5` raises its fee. The payment itself stays exactly the same; the extra comes out of your change, or from your other coins when there isn't enough change.
 
@@ -73,6 +73,8 @@ The server listens on localhost only. To let other people's wallets use it, foll
 ```bash
 cargo test --workspace
 python3 tools/check_filter_vectors.py
+python3 tools/check_protocol_vectors.py
+cargo deny check   # known vulnerabilities and licences of dependencies; needs cargo-deny
 cargo test --release --manifest-path tools/scruple-compat/Cargo.toml   # needs cmake and a C++ compiler
 tools/devnet-e2e.sh   # runs a devnet node, a server and wallets end to end; also needs curl and jq
 ```

@@ -13,7 +13,7 @@ use xsl_core::filter::{
 };
 use xsl_core::keys::MasterSeed;
 use xsl_core::params::{MAX_FUTURE_BLOCK_TIME, MEDIAN_TIME_SPAN};
-use xsl_core::pow::{next_target_bits, work_from_bits, LWMA_WINDOW, U256};
+use xsl_core::pow::{next_target_bits, work_from_bits, LWMA_WINDOW, TARGET_BLOCK_TIME, U256};
 use xsl_core::types::{Block, BlockHeader, Transaction};
 use xsl_core::Hash32;
 
@@ -68,6 +68,15 @@ pub struct SyncReport {
     pub unconfirmed_txs: usize,
     /// Problems worth showing that didn't stop the sync.
     pub warnings: Vec<String>,
+}
+
+/// The highest tip a real chain could have reached by `now`: twice one block per target time
+/// since genesis, plus a margin. Difficulty keeps the real average close to the target, so only a
+/// made-up chain gets past this, and without the cap a server could make a wallet download fake
+/// headers until it ran out of memory.
+fn max_plausible_height(network: xsl_core::params::Network, now: u64) -> u64 {
+    let genesis = network.genesis_block().header.timestamp;
+    now.saturating_sub(genesis) / TARGET_BLOCK_TIME * 2 + 10_000
 }
 
 /// A server that passed the identity check, with its status.
@@ -768,6 +777,12 @@ pub async fn sync<S: Server>(
             Ok(status) if status.genesis_hash != genesis => report
                 .warnings
                 .push(format!("{} serves a different network", s.label())),
+            Ok(status) if status.tip.height > max_plausible_height(state.network()?, opts.now) => {
+                report.warnings.push(format!(
+                    "{} claims a chain far longer than could exist by now; ignoring it",
+                    s.label()
+                ))
+            }
             Ok(status) => live.push(Live { server: s, status }),
             Err(e) => report.warnings.push(e.to_string()),
         }

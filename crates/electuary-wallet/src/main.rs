@@ -22,7 +22,7 @@ use xsl_core::address::{format_address, parse_address};
 use xsl_core::keys::{phrase_from_entropy, MasterSeed};
 use xsl_core::params::{Network, GRAINS_PER_XSL};
 use xsl_core::types::Transaction;
-use xsl_core::Hash32;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::http::HttpServer;
 use crate::store::Contents;
@@ -218,16 +218,19 @@ fn parse_xsl(s: &str) -> Result<u64, String> {
         .ok_or_else(|| "amount too large".to_string())
 }
 
-fn password(confirm: bool) -> String {
+fn password(confirm: bool) -> Zeroizing<String> {
     if let Ok(p) = std::env::var("ELECTUARY_PASSWORD") {
-        return p;
+        return Zeroizing::new(p);
     }
-    let p = rpassword::prompt_password("Wallet password: ").unwrap_or_else(|e| fail(e));
+    let p =
+        Zeroizing::new(rpassword::prompt_password("Wallet password: ").unwrap_or_else(|e| fail(e)));
     if confirm {
-        if p.len() < 8 {
+        if p.chars().count() < 8 {
             fail("use a password of at least 8 characters");
         }
-        let again = rpassword::prompt_password("Repeat password: ").unwrap_or_else(|e| fail(e));
+        let again = Zeroizing::new(
+            rpassword::prompt_password("Repeat password: ").unwrap_or_else(|e| fail(e)),
+        );
         if again != p {
             fail("the passwords don't match");
         }
@@ -261,7 +264,7 @@ fn show_progress(p: Progress) {
 
 struct Session {
     path: PathBuf,
-    password: String,
+    password: Zeroizing<String>,
     contents: Contents,
     network: Network,
 }
@@ -359,10 +362,22 @@ fn wallet_path(cli: &Cli, network: Network) -> PathBuf {
     })
 }
 
+/// Stop on server URLs that can't work, and warn about unencrypted ones.
+fn checked_servers(servers: Vec<String>) -> Vec<String> {
+    for url in &servers {
+        match http::check_url(url) {
+            Ok(None) => {}
+            Ok(Some(warning)) => eprintln!("warning: {warning}"),
+            Err(e) => fail(e),
+        }
+    }
+    servers
+}
+
 fn new_wallet(
     cli: &Cli,
     network: Network,
-    phrase: String,
+    phrase: Zeroizing<String>,
     servers: Vec<String>,
     birthday: Option<u64>,
 ) -> Session {
@@ -374,6 +389,7 @@ fn new_wallet(
         ));
     }
     MasterSeed::from_phrase(&phrase).unwrap_or_else(|e| fail(e));
+    let servers = checked_servers(servers);
     let password = password(true);
     let session = Session {
         path,
@@ -403,8 +419,9 @@ async fn main() {
         Command::Create { servers } => {
             let mut entropy = [0u8; 32];
             OsRng.fill_bytes(&mut entropy);
-            let phrase = phrase_from_entropy(&entropy);
-            println!("Your recovery phrase. Write it down and keep it offline; anyone with it can spend your coins:\n\n{phrase}\n");
+            let phrase = Zeroizing::new(phrase_from_entropy(&entropy));
+            entropy.zeroize();
+            println!("Your recovery phrase. Write it down and keep it offline; anyone with it can spend your coins:\n\n{}\n", phrase.as_str());
             let birthday = new_wallet_birthday(network);
             if birthday > 0 {
                 println!("Birthday: block {birthday}. Note it with the phrase; restoring with --birthday {birthday} is faster.\n");
@@ -413,7 +430,7 @@ async fn main() {
             s.sync().await;
         }
         Command::Restore { servers, birthday } => {
-            let phrase = if std::io::stdin().is_terminal() {
+            let typed = Zeroizing::new(if std::io::stdin().is_terminal() {
                 rpassword::prompt_password("Recovery phrase (input hidden): ")
                     .unwrap_or_else(|e| fail(e))
             } else {
@@ -423,12 +440,14 @@ async fn main() {
                     .read_line(&mut line)
                     .unwrap_or_else(|e| fail(e));
                 line
-            };
-            let phrase = phrase
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase();
+            });
+            let phrase = Zeroizing::new(
+                typed
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase(),
+            );
             if birthday.is_none() {
                 eprintln!("no birthday given, so the restore checks every block since the first");
             }
@@ -543,7 +562,7 @@ async fn main() {
         Command::Servers { set } => {
             let mut s = Session::open(&cli, network);
             if !set.is_empty() {
-                s.contents.servers = set.clone();
+                s.contents.servers = checked_servers(set.clone());
                 s.save();
             }
             for url in &s.contents.servers {
@@ -564,9 +583,7 @@ async fn main() {
             fee_rate,
             yes,
         } => {
-            let old: Hash32 = hex::decode(txid)
-                .ok()
-                .and_then(|b| b.try_into().ok())
+            let old = xsl_core::hash_from_hex(txid.trim())
                 .unwrap_or_else(|| fail("give the txid as 64 hex characters"));
             let mut s = Session::open(&cli, network);
             s.sync().await;

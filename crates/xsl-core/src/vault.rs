@@ -435,25 +435,30 @@ pub fn base64url_encode(input: &[u8]) -> String {
 /// Decode base64url without padding, refusing anything Scruple would refuse: padding,
 /// whitespace, other characters and stray bits at the end.
 pub fn base64url_decode(s: &str) -> Result<Vec<u8>, String> {
-    let vals: Vec<u32> = s
-        .bytes()
-        .map(|b| {
-            B64URL
-                .iter()
-                .position(|&c| c == b)
-                .map(|v| v as u32)
-                .ok_or_else(|| format!("invalid base64url character {:?}", b as char))
-        })
-        .collect::<Result<_, _>>()?;
-    if vals.len() % 4 == 1 {
+    const INVALID: u8 = 0xff;
+    const TABLE: [u8; 256] = {
+        let mut t = [INVALID; 256];
+        let mut i = 0;
+        while i < 64 {
+            t[B64URL[i] as usize] = i as u8;
+            i += 1;
+        }
+        t
+    };
+    let input = s.as_bytes();
+    if input.len() % 4 == 1 {
         return Err("invalid base64url length".into());
     }
-    let mut out = Vec::with_capacity(vals.len() * 3 / 4);
-    for chunk in vals.chunks(4) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, v)| n | v << (18 - 6 * i));
+    let mut out = Vec::with_capacity(input.len() / 4 * 3 + 2);
+    for chunk in input.chunks(4) {
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            let v = TABLE[c as usize];
+            if v == INVALID {
+                return Err(format!("invalid base64url character {:?}", c as char));
+            }
+            n |= u32::from(v) << (18 - 6 * i);
+        }
         let bytes = chunk.len() - 1;
         // Bits the characters carry beyond the whole bytes must be zero.
         let used_from = 24 - 6 * chunk.len();
