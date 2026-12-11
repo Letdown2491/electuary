@@ -80,6 +80,10 @@ tools/devnet-e2e.sh   # runs a devnet node, a server and wallets end to end; als
 promtool check config deploy/monitoring/prometheus.yml   # the alert rules; needs Prometheus's promtool
 ```
 
+## Security
+
+Please report vulnerabilities privately, as [`SECURITY.md`](./SECURITY.md) explains, not in a public issue.
+
 ## License
 
 MIT. See [LICENSE](./LICENSE).
