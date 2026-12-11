@@ -1,0 +1,17 @@
+[package]
+name = "electuary-server"
+description = "Private light-wallet server for Scruple: serves block filters, blocks and a shared live stream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "electuary"
+path = "src/main.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/xsl-core", "crates/electuary-client", "crates/electuary-server"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/Letdown2491/electuary"
+authors = ["Letdown2491"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

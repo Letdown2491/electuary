@@ -1,0 +1,13 @@
+[package]
+name = "xsl-core"
+description = "Scruple data formats, hashing and signing for light wallets, with no node dependencies"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
