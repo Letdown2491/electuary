@@ -456,6 +456,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "clap",
+ "dirs",
  "electuary-protocol",
  "hex",
  "reqwest",

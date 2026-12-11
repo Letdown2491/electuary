@@ -2,6 +2,7 @@
 //! live stream to light wallets, without learning which addresses they own.
 
 mod api;
+mod chainfile;
 mod index;
 mod rpc;
 
@@ -27,6 +28,9 @@ struct Args {
     /// A fixed RPC token instead of a cookie file.
     #[arg(long, env = "SCRUPLE_RPC_TOKEN", hide_env_values = true)]
     rpc_token: Option<String>,
+    /// Folder for the server's chain file (default: <data dir>/electuary/server).
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
     /// Address to serve wallets on. Put a TLS reverse proxy in front for remote wallets.
     #[arg(long, default_value = "127.0.0.1:8750")]
     listen: String,
@@ -48,7 +52,27 @@ async fn main() {
         }
     };
     let rpc = rpc::Rpc::new(&args.rpc, auth);
-    let index = Arc::new(RwLock::new(index::Index::new(network)));
+    let data_dir = args.data_dir.unwrap_or_else(|| {
+        dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("electuary")
+            .join("server")
+    });
+    let path = data_dir.join(format!("{}.chain", network.name()));
+    let (mut chain, saved) = chainfile::ChainFile::open(&path, network).unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    });
+    let mut idx = index::Index::new(network);
+    let kept = idx.load(saved);
+    if let Err(e) = chain.truncate(kept) {
+        eprintln!("error: {}: {e}", path.display());
+        std::process::exit(1);
+    }
+    if kept > 0 {
+        eprintln!("loaded {kept} blocks from {}", path.display());
+    }
+    let index = Arc::new(RwLock::new(idx));
     // Room for a burst of blocks; a wallet that falls further behind is disconnected and
     // catches up over HTTPS.
     let (stream, _) = tokio::sync::broadcast::channel(1024);
@@ -66,7 +90,12 @@ async fn main() {
         network.name(),
         args.listen
     );
-    tokio::spawn(index::follow(rpc.clone(), index.clone(), stream.clone()));
+    tokio::spawn(index::follow(
+        rpc.clone(),
+        index.clone(),
+        stream.clone(),
+        chain,
+    ));
     let app = api::router(api::AppState { index, rpc, stream });
     if let Err(e) = axum::serve(listener, app).await {
         eprintln!("error: {e}");

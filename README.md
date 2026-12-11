@@ -34,7 +34,7 @@ Build both programs with a recent stable Rust and a C compiler:
 cargo build --release -p electuary-server -p electuary-wallet
 ```
 
-Run the server next to a Scruple node. It reads the chain and mempool over the node's RPC, keeps filters in memory, and serves wallets on port 8750:
+Run the server next to a Scruple node. It reads the chain and mempool over the node's RPC, saves headers and filters to `~/.local/share/electuary/server/` (change it with `--data-dir`) so restarts are quick, and serves wallets on port 8750:
 
 ```bash
 target/release/electuary --network mainnet --rpc 127.0.0.1:18332 --rpc-cookie /path/to/node/data/.cookie
@@ -60,9 +60,7 @@ The server listens on localhost only. To reach it from another machine, put a TL
 ### What this version leaves out
 
 - **Double-spend proofs on the stream.** The node doesn't hand them out over RPC yet, so the server can't pass them on. Fee bumps reach the stream only when they're submitted through the same server.
-- **Choosing between chains by work.** Wallets check every header's difficulty, but follow the server with the highest tip rather than adding up each chain's work.
 - **Rate limits.** The server doesn't yet cap connections or requests, so keep it behind a proxy that does.
-- **Persistence on the server.** It reads the whole chain from the node each time it starts.
 - **Multisig vaults and fee bumps in the wallet.** Only single-key addresses can be spent.
 - **Wallet birthdays.** Restores scan from the genesis block, which is quick while the chain is young.
 

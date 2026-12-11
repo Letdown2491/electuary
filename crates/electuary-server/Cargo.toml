@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4.5", features = ["derive", "env"] }
+dirs = "6"
 electuary-protocol = { path = "../electuary-protocol" }
 hex = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["json"] }

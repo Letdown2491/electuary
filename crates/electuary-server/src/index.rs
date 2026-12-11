@@ -18,6 +18,7 @@ use xsl_core::params::{Network, MIN_RELAY_FEE_PER_BYTE};
 use xsl_core::types::{Block, BlockHeader, Transaction};
 use xsl_core::Hash32;
 
+use crate::chainfile::{ChainFile, SavedBlock};
 use crate::rpc::Rpc;
 
 /// Bytes of transactions a block can hold, for fee estimates.
@@ -64,6 +65,31 @@ impl Index {
                 priority: MIN_RELAY_FEE_PER_BYTE,
             },
         }
+    }
+
+    /// Load blocks saved by an earlier run, recomputing hashes and filter headers. Stops at the
+    /// first block that doesn't link, and returns how many were kept.
+    pub fn load(&mut self, blocks: Vec<SavedBlock>) -> u64 {
+        let mut prev_fh = GENESIS_PREV_FILTER_HEADER;
+        for (height, (header, filter)) in blocks.into_iter().enumerate() {
+            let hash = header.block_hash();
+            let links = match self.entries.last() {
+                None => hash == self.network.genesis_hash(),
+                Some(p) => header.prev_hash == p.hash,
+            };
+            if !links {
+                break;
+            }
+            prev_fh = filter_header(&filter_hash(&filter), &prev_fh);
+            self.heights.insert(hash, height as u64);
+            self.entries.push(Entry {
+                header,
+                hash,
+                filter,
+                filter_header: prev_fh,
+            });
+        }
+        self.entries.len() as u64
     }
 
     /// Tip height, if any block is indexed.
@@ -170,6 +196,7 @@ async fn sync_chain(
     rpc: &Rpc,
     index: &SharedIndex,
     stream: &Stream,
+    chain: &mut ChainFile,
 ) -> Result<HashSet<Hash32>, String> {
     let info = rpc.call("info", json!({})).await?;
     let network = index.read().unwrap().network;
@@ -207,6 +234,9 @@ async fn sync_chain(
     }
     if let Some(fork_height) = fork {
         eprintln!("reorg: replacing blocks from {fork_height}");
+        chain
+            .truncate(fork_height)
+            .map_err(|e| format!("can't update the chain file: {e}"))?;
         send(stream, StreamMessage::Reorg { fork_height });
     }
 
@@ -237,31 +267,44 @@ async fn sync_chain(
         let filter = block_filter(&block);
         let fh = filter_header(&filter_hash(&filter), &prev_filter_header);
         confirmed.extend(block.transactions.iter().map(Transaction::txid));
+        // Disk first, so the file never falls behind what wallets have seen.
+        chain
+            .put(next, &block.header, &filter)
+            .map_err(|e| format!("can't write the chain file: {e}"))?;
+        {
+            let mut idx = index.write().unwrap();
+            idx.heights.insert(hash, next);
+            idx.entries.push(Entry {
+                header: block.header.clone(),
+                hash,
+                filter: filter.clone(),
+                filter_header: fh,
+            });
+        }
+        // Then tell wallets, so anything they ask for next is already served.
         send(
             stream,
             StreamMessage::Block {
                 height: next,
                 entry: BlockEntry {
-                    header: block.header.clone(),
-                    filter: filter.clone(),
+                    header: block.header,
+                    filter,
                 },
                 filter_header: fh,
             },
         );
-        let mut idx = index.write().unwrap();
-        idx.heights.insert(hash, next);
-        idx.entries.push(Entry {
-            header: block.header,
-            hash,
-            filter,
-            filter_header: fh,
-        });
         added += 1;
         if next % 1_000 == 0 {
+            chain
+                .flush()
+                .map_err(|e| format!("can't write the chain file: {e}"))?;
             eprintln!("indexed block {next} of {node_height}");
         }
     }
     if added > 0 {
+        chain
+            .flush()
+            .map_err(|e| format!("can't write the chain file: {e}"))?;
         eprintln!(
             "tip is now block {}",
             index.read().unwrap().entries.len() - 1
@@ -371,11 +414,11 @@ async fn sync_mempool(
 }
 
 /// Follow the node forever, polling once a second.
-pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream) {
+pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: ChainFile) {
     let mut last_error = String::new();
     loop {
         let result = async {
-            let confirmed = sync_chain(&rpc, &index, &stream).await?;
+            let confirmed = sync_chain(&rpc, &index, &stream, &mut chain).await?;
             if !confirmed.is_empty() {
                 let fees = {
                     let mut idx = index.write().unwrap();

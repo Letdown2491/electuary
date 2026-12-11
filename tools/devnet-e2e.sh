@@ -36,8 +36,13 @@ rpc() {
     curl -sf -X POST -H "X-Scruple-Cookie: $(cat "$WORK/node/.cookie")" \
         -d "{\"method\":\"$1\",\"params\":$2}" http://127.0.0.1:18332/
 }
-"$E/electuary" --network devnet --rpc-cookie "$WORK/node/.cookie" --listen 127.0.0.1:8750 >"$WORK/server.log" 2>&1 &
-PIDS+=($!)
+start_server() {
+    "$E/electuary" --network devnet --rpc-cookie "$WORK/node/.cookie" --data-dir "$WORK/server" \
+        --listen 127.0.0.1:8750 >>"$WORK/server.log" 2>&1 &
+    SERVER=$!
+    PIDS+=($SERVER)
+}
+start_server
 for _ in $(seq 60); do curl -sf http://127.0.0.1:8750/v1/status >/dev/null && break; sleep 0.5; done
 curl -sf http://127.0.0.1:8750/v1/status >/dev/null || die "the server didn't start"
 
@@ -140,6 +145,17 @@ for _ in $(seq 60); do [ "$(grep -c '^spendable:' "$WORK/watch.log")" -gt "$line
 kill "$WATCH"
 wait "$WATCH" 2>/dev/null || true
 expect "$(grep '^spendable:' "$WORK/watch.log" | tail -1 | sed 's/^spendable: \(.*\) XSL$/\1/')" "$(spendable c)" "C's balance as watch saw it"
+
+step "restarting the server: it reloads its chain and catches up"
+kill "$SERVER"
+wait "$SERVER" 2>/dev/null || true
+rpc mine "{\"address\":\"$C0\",\"blocks\":2}" | jq -e '.ok' >/dev/null || die "mining failed"
+start_server
+for _ in $(seq 60); do curl -sf http://127.0.0.1:8750/v1/status >/dev/null && break; sleep 0.5; done
+grep -q "^loaded $(($(rpc info '{}' | jq '.result.height') - 1)) blocks" "$WORK/server.log" || die "the server didn't reload its chain"
+echo "ok: the server reloaded its chain from disk"
+mine "$C0" 1
+same_as_node c
 
 step "checking the server never saw an address"
 for addr in "$A0" "$A38" "$A60" "$B0" "$C0"; do

@@ -11,7 +11,7 @@ use xsl_core::filter::{
 };
 use xsl_core::keys::MasterSeed;
 use xsl_core::params::{MAX_FUTURE_BLOCK_TIME, MEDIAN_TIME_SPAN};
-use xsl_core::pow::{next_target_bits, LWMA_WINDOW};
+use xsl_core::pow::{next_target_bits, work_from_bits, LWMA_WINDOW, U256};
 use xsl_core::types::{Block, BlockHeader, Transaction};
 use xsl_core::Hash32;
 
@@ -203,23 +203,40 @@ fn check_headers(
     Ok(hashes)
 }
 
-/// Download and check headers and filters from `primary`, handling reorgs. Returns the blocks
-/// dropped and the height up to which the wallet's chain is unchanged.
+/// What [`sync_chain`] did.
+struct ChainSync {
+    /// Blocks dropped by a reorg.
+    dropped: u64,
+    /// Height up to which the wallet's chain is unchanged.
+    unchanged: usize,
+    /// Height of the first header in `headers`.
+    start: u64,
+    /// The primary's headers from `start` to its tip, all checked.
+    headers: Vec<BlockHeader>,
+}
+
+/// Download and check headers and filters from `primary`, handling reorgs.
 async fn sync_chain<S: Server>(
     state: &mut WalletState,
     primary: &S,
     tip: u64,
     now: u64,
     progress: &mut impl FnMut(Progress),
-) -> Result<(u64, usize), Error> {
+) -> Result<ChainSync, Error> {
     // Older states could hold filters for fewer blocks than headers; resync those blocks.
     if state.filters.len() < state.block_hashes.len() {
         state.rewind_to(state.filters.len() as u64);
     }
     let ours = state.block_hashes.len() as u64;
     let start = ours.saturating_sub(REORG_WINDOW);
+    let mut done = ChainSync {
+        dropped: 0,
+        unchanged: ours as usize,
+        start,
+        headers: Vec::new(),
+    };
     if tip + 1 < start {
-        return Ok((0, ours as usize));
+        return Ok(done);
     }
     let fetched = fetch_chain(primary, start, tip, progress).await?;
     let headers: Vec<BlockHeader> = fetched.iter().map(|(h, _)| h.clone()).collect();
@@ -229,17 +246,108 @@ async fn sync_chain<S: Server>(
     let fork = (0..hashes.len())
         .find(|&i| state.block_hashes.get(start as usize + i) != Some(&hashes[i]))
         .map(|i| start + i as u64);
+    done.headers = headers;
     let Some(fork) = fork else {
-        return Ok((0, ours as usize));
+        return Ok(done);
     };
-    let dropped = ours.saturating_sub(fork);
+    done.dropped = ours.saturating_sub(fork);
+    done.unchanged = fork as usize;
     state.rewind_to(fork);
     let from = (fork - start) as usize;
     state.block_hashes.extend_from_slice(&hashes[from..]);
     state
         .filters
         .extend(fetched.into_iter().skip(from).map(|(_, f)| f));
-    Ok((dropped, fork as usize))
+    Ok(done)
+}
+
+/// Total work of `headers`, as Scruple counts it.
+fn chain_work(headers: &[BlockHeader]) -> U256 {
+    headers.iter().fold(U256::ZERO, |sum, h| {
+        sum.saturating_add(work_from_bits(h.target_bits).unwrap_or(U256::ONE))
+    })
+}
+
+/// Look for a server on a different chain with more work than the one just synced from the
+/// primary. Returns its position in `live`. Only forks within the re-checked window count;
+/// deeper ones would need a fresh restore anyway.
+async fn heavier_chain<S: Server>(
+    state: &WalletState,
+    live: &[Live<'_, S>],
+    synced: &ChainSync,
+    now: u64,
+    report: &mut SyncReport,
+) -> Result<Option<usize>, Error> {
+    let Some(our_tip) = state.tip_height() else {
+        return Ok(None);
+    };
+    let start = synced.start;
+    if synced.headers.is_empty() {
+        return Ok(None);
+    }
+    for (n, l) in live.iter().enumerate() {
+        let (s, tip) = (l.server, l.status.tip.height);
+        if tip > our_tip
+            || tip < start
+            || state.block_hashes[tip as usize] == l.status.tip.block_hash
+        {
+            continue;
+        }
+        // Find the first height where its chain leaves ours.
+        let differs = |h: u64| async move {
+            server::filter_header(s, h)
+                .await
+                .map(|(hash, _)| hash != state.block_hashes[h as usize])
+        };
+        let checked: Result<Option<u64>, Error> = async {
+            if differs(start).await? {
+                return Ok(None);
+            }
+            let (mut low, mut high) = (start + 1, tip);
+            while low < high {
+                let mid = low + (high - low) / 2;
+                if differs(mid).await? {
+                    high = mid;
+                } else {
+                    low = mid + 1;
+                }
+            }
+            Ok(Some(low))
+        }
+        .await;
+        let fork = match checked {
+            Ok(Some(f)) => f,
+            Ok(None) => {
+                report.warnings.push(format!(
+                    "{} is on a chain that split more than {REORG_WINDOW} blocks ago; ignoring it",
+                    s.label()
+                ));
+                continue;
+            }
+            Err(e) => {
+                report.warnings.push(e.to_string());
+                continue;
+            }
+        };
+        // Check its branch as carefully as our own, then compare the work since the split.
+        let shared = (fork - start) as usize;
+        let theirs: Result<Vec<BlockHeader>, Error> = async {
+            let branch = fetch_chain(s, fork, tip, &mut |_| {}).await?;
+            let mut combined = synced.headers[..shared].to_vec();
+            combined.extend(branch.into_iter().map(|(h, _)| h));
+            check_headers(state, &s.label(), start, &combined, now)?;
+            Ok(combined.split_off(shared))
+        }
+        .await;
+        match theirs {
+            Ok(theirs) if chain_work(&theirs) > chain_work(&synced.headers[shared..]) => {
+                return Ok(Some(n))
+            }
+            Ok(_) => {}
+            Err(e) => report.warnings.push(e.to_string()),
+        }
+    }
+    Ok(None)
 }
 
 /// Filter header at every height, recomputed from the downloaded filters.
@@ -557,8 +665,8 @@ pub async fn sync<S: Server>(
             Err(e) => report.warnings.push(e.to_string()),
         }
     }
-    // The highest server is the primary; on a tie, the last one listed.
-    let (primary, primary_status) = live
+    // The highest server is the primary to start with; on a tie, the last one listed.
+    let (mut primary, mut primary_status) = live
         .iter()
         .max_by_key(|l| l.status.tip.height)
         .map(|l| (l.server, l.status.clone()))
@@ -575,8 +683,30 @@ pub async fn sync<S: Server>(
     }
 
     let tip = primary_status.tip.height;
-    let (dropped, unchanged) = sync_chain(state, primary, tip, opts.now, &mut progress).await?;
-    report.reorged_blocks = dropped;
+    let held = state.block_hashes.len();
+    let synced = sync_chain(state, primary, tip, opts.now, &mut progress).await?;
+    let mut unchanged = synced.unchanged;
+    // A lower server can still be on the chain with more work; if so, follow it instead.
+    if let Some(n) = heavier_chain(state, &live, &synced, opts.now, &mut report).await? {
+        report.warnings.push(format!(
+            "following {}: its chain has more work than {}'s",
+            live[n].server.label(),
+            primary.label()
+        ));
+        primary = live[n].server;
+        primary_status = live[n].status.clone();
+        let again = sync_chain(
+            state,
+            primary,
+            primary_status.tip.height,
+            opts.now,
+            &mut progress,
+        )
+        .await?;
+        unchanged = unchanged.min(again.unchanged);
+    }
+    // Count only blocks the wallet held before this sync, not ones it took and then replaced.
+    report.reorged_blocks = held.saturating_sub(unchanged) as u64;
     if state.block_hashes.last() != Some(&primary_status.tip.block_hash)
         || filter_headers(state).last() != Some(&primary_status.tip.filter_header)
     {

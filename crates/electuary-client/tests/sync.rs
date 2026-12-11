@@ -207,6 +207,16 @@ impl Server for Mock {
 
 /// Append a block with a coinbase to `reward_to` and the given transactions.
 fn push_block(chain: &mut Vec<Block>, reward_to: Hash32, txs: Vec<Transaction>) {
+    push_block_after(chain, reward_to, txs, 300);
+}
+
+/// Append a block `spacing` seconds after the last, with the difficulty that follows from it.
+fn push_block_after(
+    chain: &mut Vec<Block>,
+    reward_to: Hash32,
+    txs: Vec<Transaction>,
+    spacing: u64,
+) {
     let height = chain.len() as u64;
     let prev = chain.last().unwrap().header.clone();
     let headers: Vec<BlockHeader> = chain[chain.len().saturating_sub(61)..]
@@ -229,7 +239,7 @@ fn push_block(chain: &mut Vec<Block>, reward_to: Hash32, txs: Vec<Transaction>) 
             version: 1,
             prev_hash: prev.block_hash(),
             merkle_root: Block::compute_merkle_root(&all),
-            timestamp: prev.timestamp + 300,
+            timestamp: prev.timestamp + spacing,
             target_bits: next_target_bits(NET, &headers),
             nonce: height,
         },
@@ -535,4 +545,40 @@ fn unconfirmed_payments_show_as_incoming() {
     server.mempool.borrow_mut().clear();
     run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
     assert_eq!(state.balance().unwrap().incoming, 0);
+}
+
+#[test]
+fn the_chain_with_more_work_wins_over_the_longer_one() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mine = seed.key_at(0).address_hash();
+    let mut chain = vec![NET.genesis_block()];
+    // Fast blocks raise the difficulty. On one branch they carry on; on the other they slow right
+    // down, so the difficulty falls fast and eight blocks there weigh less than five here.
+    for _ in 0..70 {
+        push_block_after(&mut chain, STRANGER, vec![], 1);
+    }
+    let mut heavy = chain.clone();
+    push_block_after(&mut heavy, mine, vec![], 1);
+    for _ in 0..4 {
+        push_block_after(&mut heavy, STRANGER, vec![], 1);
+    }
+    let mut long = chain;
+    for _ in 0..8 {
+        push_block_after(&mut long, STRANGER, vec![], 1_800);
+    }
+    let heavy = Mock::new("heavy", heavy);
+    let long = Mock::new("long", long);
+    let mut state = WalletState::new(NET);
+    let report = run(&mut state, &seed, &[heavy, long]).unwrap();
+    assert_eq!(report.tip_height, 75);
+    assert_eq!(report.reorged_blocks, 0);
+    assert_eq!(
+        state.history().len(),
+        1,
+        "found the payment on the heavier chain"
+    );
+    assert!(report
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("following heavy")));
 }
