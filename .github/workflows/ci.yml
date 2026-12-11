@@ -76,6 +76,25 @@ jobs:
       - name: Check every vector in docs/vectors/protocol-v1.json
         run: python3 -I tools/check_protocol_vectors.py
 
+  monitoring:
+    name: Monitoring files (Prometheus, Grafana)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the scrape config and alert rules with promtool
+        run: docker run --rm --entrypoint promtool -v "$PWD/deploy/monitoring:/m:ro" prom/prometheus:latest check config /m/prometheus.yml
+
+      - name: Check every metric they use is one the server serves
+        run: |
+          python3 -m json.tool deploy/monitoring/grafana-dashboard.json > /dev/null
+          used=$(grep -ohE 'electuary_[a-z_]+' deploy/monitoring/*.yml deploy/monitoring/*.json | sort -u)
+          missing=0
+          for m in $used; do
+            grep -q "\"$m\"" crates/electuary-server/src/ops.rs || { echo "not served: $m"; missing=1; }
+          done
+          exit $missing
+
   scruple-compat:
     name: Scruple compatibility and filter vectors
     runs-on: ubuntu-latest

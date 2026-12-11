@@ -61,7 +61,7 @@ The wallet file is encrypted with your password and lives in your data folder (`
 
 If a payment you sent is stuck, `electuary-wallet bump <txid> --fee-rate 5` raises its fee. The payment itself stays exactly the same; the extra comes out of your change, or from your other coins when there isn't enough change.
 
-The server listens on localhost only. To let other people's wallets use it, follow [`docs/running-a-server.md`](./docs/running-a-server.md), which covers release binaries, the container image, HTTPS, rate limits, health checks and metrics. The server checks every transaction and fee bump, signatures included, before passing it to the node.
+The server listens on localhost only. To let other people's wallets use it, follow [`docs/running-a-server.md`](./docs/running-a-server.md), which covers release binaries, the container image, HTTPS, rate limits and monitoring: `electuary status` for a quick look, plus Prometheus alerts and a Grafana dashboard in `deploy/monitoring/`. The server checks every transaction and fee bump, signatures included, before passing it to the node.
 
 ### What this version leaves out
 

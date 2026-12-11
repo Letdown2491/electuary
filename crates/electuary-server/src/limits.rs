@@ -128,6 +128,11 @@ impl Limits {
         self.total_streams.load(Ordering::Relaxed)
     }
 
+    /// Most live streams allowed at once.
+    pub fn max_streams(&self) -> usize {
+        self.config.max_streams
+    }
+
     fn client(&self, peer: SocketAddr, headers: &HeaderMap) -> Client {
         if self.config.trust_proxy {
             // The proxy appends the address it saw, so the last entry is the one to trust.

@@ -7,11 +7,12 @@ mod index;
 mod limits;
 mod ops;
 mod rpc;
+mod status;
 
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use xsl_core::params::Network;
 
 /// Serve Scruple light wallets from a node you run.
@@ -20,6 +21,8 @@ use xsl_core::params::Network;
 #[derive(Parser)]
 #[command(version)]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Network the node runs: mainnet, testnet or devnet.
     #[arg(long, env = "ELECTUARY_NETWORK", default_value = "mainnet")]
     network: String,
@@ -36,10 +39,15 @@ struct Args {
     #[arg(long, env = "ELECTUARY_DATA_DIR")]
     data_dir: Option<PathBuf>,
     /// Address to serve wallets on. Put a TLS reverse proxy in front for remote wallets.
-    #[arg(long, env = "ELECTUARY_LISTEN", default_value = "127.0.0.1:8750")]
+    #[arg(
+        long,
+        global = true,
+        env = "ELECTUARY_LISTEN",
+        default_value = "127.0.0.1:8750"
+    )]
     listen: String,
     /// Address to serve Prometheus metrics on, at /metrics. Off unless given; keep it private.
-    #[arg(long, env = "ELECTUARY_METRICS_LISTEN")]
+    #[arg(long, global = true, env = "ELECTUARY_METRICS_LISTEN")]
     metrics_listen: Option<String>,
     /// Read each client's address from the X-Forwarded-For header that your reverse proxy sets.
     /// Turn this on only behind a proxy; otherwise clients could pick their own address.
@@ -62,9 +70,22 @@ struct Args {
     seconds_per_submission: f64,
 }
 
+#[derive(Subcommand)]
+enum Command {
+    /// Show a running server's health and counters, then exit. Give the same --listen and
+    /// --metrics-listen as the server (or the same environment); counters need the metrics address.
+    /// Exits with 1 when the server isn't healthy or can't be reached.
+    Status,
+}
+
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
+    if let Some(Command::Status) = args.command {
+        let code = status::run(&args.listen, args.metrics_listen.as_deref()).await;
+        std::process::exit(code);
+    }
+    ops::mark_start();
     let Some(network) = Network::from_name(&args.network) else {
         eprintln!("error: unknown network {:?}", args.network);
         std::process::exit(2);

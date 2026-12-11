@@ -1,0 +1,15 @@
+# Prometheus scrape settings for an Electuary server started with
+# --metrics-listen 127.0.0.1:9750. Merge this into your own prometheus.yml, or use it as is when
+# Prometheus runs on the same machine. Keep the metrics address private: it isn't meant for the
+# internet.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - electuary-alerts.yml
+
+scrape_configs:
+  - job_name: electuary
+    static_configs:
+      - targets: ["127.0.0.1:9750"]

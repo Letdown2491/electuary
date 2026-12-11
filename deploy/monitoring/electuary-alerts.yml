@@ -1,0 +1,57 @@
+# Alert rules for an Electuary server. Load with `rule_files` in prometheus.yml, as the example
+# beside this file does, and route them with Alertmanager.
+groups:
+  - name: electuary
+    rules:
+      - alert: ElectuaryDown
+        expr: up{job="electuary"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Electuary on {{ $labels.instance }} isn't answering"
+          description: "Prometheus can't read its metrics. Check that the server is running: `systemctl status electuary` or `docker compose ps`."
+
+      - alert: ElectuaryNotFollowingNode
+        expr: electuary_node_poll_age_seconds > 60 or electuary_node_poll_age_seconds < 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Electuary on {{ $labels.instance }} has lost its node"
+          description: "The node hasn't answered for over a minute, so wallets see a chain that has stopped. Check the node, and the server's log for RPC errors."
+
+      - alert: ElectuaryNoNewBlocks
+        expr: changes(electuary_tip_height[1h]) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No new block on {{ $labels.instance }} for an hour"
+          description: "Blocks come every 5 minutes on average, so an hour without one is rare. Check that the node has peers and is in sync."
+
+      - alert: ElectuaryNodeErrors
+        expr: increase(electuary_node_errors_total[10m]) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "Electuary on {{ $labels.instance }} keeps failing to reach its node"
+          description: "{{ $value | humanize }} node polls failed in the last 10 minutes. The server's log has the errors."
+
+      - alert: ElectuaryStreamsNearLimit
+        expr: electuary_streams_open > 0.9 * electuary_streams_max
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Electuary on {{ $labels.instance }} is near its stream limit"
+          description: "{{ $value | humanize }} live streams are open, over 90% of --max-streams. New wallets will be refused once it's reached; raise the limit if the machine has room."
+
+      - alert: ElectuaryRefusingRequests
+        expr: rate(electuary_requests_refused_total[5m]) > 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Electuary on {{ $labels.instance }} is refusing requests for going over limits"
+          description: "{{ $value | humanize }} requests a second have been refused for 15 minutes. Normal wallets stay well inside the limits, so this is usually one misbehaving client, which the limits already handle. If many real users are affected, raise the limits."

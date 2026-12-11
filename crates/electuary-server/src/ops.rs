@@ -3,7 +3,8 @@
 
 use std::fmt::Write;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
 use axum::http::{header, StatusCode};
@@ -13,6 +14,18 @@ use axum::Router;
 use serde_json::json;
 
 use crate::api::AppState;
+
+/// When the server started, in Unix seconds.
+static STARTED: OnceLock<f64> = OnceLock::new();
+
+/// Note the start time for `electuary_start_time_seconds`.
+pub fn mark_start() {
+    STARTED.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs() as f64)
+    });
+}
 
 /// How recently the node must have answered for the server to count as healthy.
 const STALE_AFTER: Duration = Duration::from_secs(30);
@@ -51,6 +64,14 @@ async fn metrics(State(s): State<AppState>) -> Response {
         }
     };
     let one = |v: f64| [(String::new(), v)];
+    if let Some(started) = STARTED.get() {
+        put(
+            "electuary_start_time_seconds",
+            "gauge",
+            "When the server started, in Unix seconds.",
+            &one(*started),
+        );
+    }
     {
         let idx = s.index.read().unwrap();
         put(
@@ -100,6 +121,12 @@ async fn metrics(State(s): State<AppState>) -> Response {
         "gauge",
         "Live-stream connections open now.",
         &one(l.streams() as f64),
+    );
+    put(
+        "electuary_streams_max",
+        "gauge",
+        "Most live-stream connections allowed at once (--max-streams).",
+        &one(l.max_streams() as f64),
     );
     let served = |i: usize| l.served[i].load(Ordering::Relaxed) as f64;
     put(

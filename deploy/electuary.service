@@ -11,6 +11,7 @@ Environment=ELECTUARY_NETWORK=mainnet
 Environment=ELECTUARY_RPC_COOKIE=/var/lib/scruple/.cookie
 Environment=ELECTUARY_DATA_DIR=/var/lib/electuary
 Environment=ELECTUARY_LISTEN=127.0.0.1:8750
+Environment=ELECTUARY_METRICS_LISTEN=127.0.0.1:9750
 Environment=ELECTUARY_TRUST_PROXY=true
 ExecStart=/usr/local/bin/electuary
 Restart=on-failure

@@ -80,7 +80,29 @@ The server logs only startup, new tips, reorgs and errors. It never logs address
 ## Monitoring
 
 - **`/health`** answers `200` with a small JSON summary while the server is following its node, and `503` when it isn't, for uptime checks and container health checks.
-- **`/metrics`** serves Prometheus metrics: the tip height, mempool size, fee estimates, open streams, requests served and refused, and node errors. It's off unless you pass `--metrics-listen 127.0.0.1:9750`, and it runs on its own address so it can't reach the internet through Caddy by accident. Every metric is a total; none says anything about a particular wallet.
+- **`/metrics`** serves Prometheus metrics: the tip height, mempool size, fee estimates, open streams and the stream limit, requests served and refused, node errors and the start time. It's off unless you pass `--metrics-listen 127.0.0.1:9750`, as the systemd unit and Compose file do, and it runs on its own address so it can't reach the internet through Caddy by accident. Every metric is a total; none says anything about a particular wallet.
+
+For a quick look, `electuary status` prints the server's health and counters:
+
+```text
+$ electuary status --metrics-listen 127.0.0.1:9750
+electuary 0.1.0, mainnet: healthy
+  tip:         block 2113, node last answered 1 s ago
+  up:          2 h 14 min
+  mempool:     3 transactions in 2 batches
+  fees:        1 / 1 / 1 grains per byte (minimum / normal / priority)
+  streams:     12 open of 2,000 allowed
+  requests:    48,210 served (chain data 47,902, blocks 301, submissions 7), 0 refused for limits
+  node errors: 0
+```
+
+It reads the same `--listen` and `--metrics-listen` options and environment variables as the server, so in a container `docker compose exec electuary electuary status` needs nothing more. Without the metrics address it shows only the health line. It exits with `1` when the server isn't healthy or can't be reached, so scripts and cron jobs can use it too.
+
+For graphs and alerts, [`deploy/monitoring/`](../deploy/monitoring/) has a Prometheus scrape config, alert rules and a Grafana dashboard:
+
+- **`prometheus.yml`** scrapes the server every 15 seconds. Merge it into your own config, or use it as is.
+- **`electuary-alerts.yml`** warns when the server stops answering, loses its node, sees no new block for an hour, keeps failing to reach its node, nears its stream limit, or keeps refusing requests.
+- **`grafana-dashboard.json`** shows the server's health, load, limits, node, mempool and fees. Import it in Grafana under Dashboards, New, Import, and pick your Prometheus data source. It handles several servers at once.
 
 ## Limits
 
