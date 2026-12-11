@@ -20,7 +20,7 @@ electuary-protocol = { path = "../electuary-protocol" }
 hex = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 xsl-core = { path = "../xsl-core" }
 
 [lints]

@@ -116,7 +116,7 @@ async fn main() {
         network.name(),
         args.listen
     );
-    tokio::spawn(index::follow(
+    let follower = tokio::spawn(index::follow(
         rpc.clone(),
         index.clone(),
         stream.clone(),
@@ -168,8 +168,42 @@ async fn main() {
     }
     let app = api::router(state);
     let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
-    if let Err(e) = axum::serve(listener, service).await {
-        eprintln!("error: {e}");
-        std::process::exit(1);
+    tokio::select! {
+        result = axum::serve(listener, service) => {
+            if let Err(e) = result {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        }
+        // The follower only ends by panicking. Serving a chain that no longer moves would mislead
+        // wallets, so stop and let the service manager restart the server.
+        _ = follower => {
+            eprintln!("error: the chain follower stopped unexpectedly");
+            std::process::exit(1);
+        }
+        () = shutdown_signal() => eprintln!("shutting down"),
+    }
+}
+
+/// Ctrl-C, or SIGTERM from systemd or `docker stop`. In a container the server is process 1,
+/// which the kernel never stops for a signal it doesn't handle.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let term = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let term = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {}
+        () = term => {}
     }
 }
