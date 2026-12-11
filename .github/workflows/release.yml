@@ -1,11 +1,15 @@
 name: Release
 
 # Push a tag such as v0.1.0 to build the server and wallet for each platform, publish them on a
-# GitHub release with checksums, and push the server's container image. Write the release notes
-# afterwards with `gh release edit <tag> --notes-file <file>`.
+# GitHub release with checksums, and push the server's container image for x86-64 and ARM64.
+# Write the release notes afterwards with `gh release edit <tag> --notes-file <file>`.
+#
+# Run it by hand (workflow_dispatch) for a dry run: it builds everything, image included, and
+# publishes nothing.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,6 +34,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME doesn't match version $version in Cargo.toml"
+            exit 1
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Build
@@ -50,7 +64,8 @@ jobs:
 
   release:
     name: Publish the release
-    needs: build
+    needs: [build, image]
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -72,6 +87,7 @@ jobs:
 
   image:
     name: Container image
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -79,7 +95,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      # The image holds the same server binaries as the release.
+      - name: Unpack the Linux binaries
+        run: |
+          for pair in amd64:x86_64-unknown-linux-gnu arm64:aarch64-unknown-linux-gnu; do
+            arch=${pair%%:*} target=${pair#*:}
+            mkdir -p "bin/$arch"
+            tar -xzf artifacts/electuary-*-"$target".tar.gz --strip-components=1 \
+              -C "bin/$arch" --wildcards '*/electuary'
+          done
+          ls -l bin/*
+
+      - uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
       - uses: docker/login-action@v4
+        if: startsWith(github.ref, 'refs/tags/')
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -92,8 +129,9 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
-          file: deploy/Dockerfile
-          push: true
+          file: deploy/Dockerfile.release
+          platforms: linux/amd64,linux/arm64
+          push: ${{ startsWith(github.ref, 'refs/tags/') }}
           tags: |
             ${{ steps.name.outputs.image }}:${{ github.ref_name }}
             ${{ steps.name.outputs.image }}:latest

@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-client"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "electuary-protocol",
  "hex",
@@ -445,14 +445,18 @@ dependencies = [
 
 [[package]]
 name = "electuary-protocol"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
+ "hex",
+ "rand_chacha 0.3.1",
+ "rand_core 0.6.4",
+ "serde_json",
  "xsl-core",
 ]
 
 [[package]]
 name = "electuary-server"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
@@ -467,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-wallet"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -2056,7 +2060,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xsl-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "bip39",
  "blake3",
@@ -2138,6 +2142,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 

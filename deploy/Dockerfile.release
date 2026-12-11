@@ -1,0 +1,16 @@
+# The release image: the server binary built by the release workflow, for each architecture.
+# The workflow puts it at bin/<arch>/electuary in the build context. To build the server from
+# source instead, use deploy/Dockerfile.
+FROM docker.io/library/debian:trixie-slim
+ARG TARGETARCH
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --home-dir /data electuary \
+    && mkdir /data && chown electuary /data
+COPY bin/${TARGETARCH}/electuary /usr/local/bin/electuary
+USER electuary
+ENV ELECTUARY_DATA_DIR=/data \
+    ELECTUARY_LISTEN=0.0.0.0:8750
+VOLUME /data
+EXPOSE 8750
+ENTRYPOINT ["electuary"]
