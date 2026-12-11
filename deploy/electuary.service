@@ -1,5 +1,7 @@
-# systemd unit for the Electuary server, running as a user called `electuary` that can read the
-# node's .cookie. Install the binary at /usr/local/bin/electuary.
+# systemd unit for the Electuary server, running as its own user, `electuary`. Install the binary
+# at /usr/local/bin/electuary, and give the node a fixed RPC token in a file only the node's user
+# can read (see docs/running-a-server.md). systemd reads that file at start and hands the server
+# a private copy, so the electuary user never needs access to the node's files.
 [Unit]
 Description=Electuary light wallet server
 After=network-online.target
@@ -8,7 +10,8 @@ Wants=network-online.target
 [Service]
 User=electuary
 Environment=ELECTUARY_NETWORK=mainnet
-Environment=ELECTUARY_RPC_COOKIE=/var/lib/scruple/.cookie
+LoadCredential=rpc-token:/var/lib/scruple/rpc-token
+Environment=ELECTUARY_RPC_COOKIE=%d/rpc-token
 Environment=ELECTUARY_DATA_DIR=/var/lib/electuary
 Environment=ELECTUARY_LISTEN=127.0.0.1:8750
 Environment=ELECTUARY_METRICS_LISTEN=127.0.0.1:9750

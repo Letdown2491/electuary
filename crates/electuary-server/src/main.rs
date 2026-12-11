@@ -19,7 +19,7 @@ use xsl_core::params::Network;
 ///
 /// Every option can also be set with the environment variable shown, which suits containers.
 #[derive(Parser)]
-#[command(version)]
+#[command(name = "electuary", version)]
 struct Args {
     #[command(subcommand)]
     command: Option<Command>,
@@ -29,7 +29,8 @@ struct Args {
     /// The node's RPC address.
     #[arg(long, env = "ELECTUARY_RPC", default_value = "127.0.0.1:18332")]
     rpc: String,
-    /// The node's RPC cookie file (usually `.cookie` in its data folder).
+    /// The node's RPC cookie file (`.cookie` in its data folder), or a file holding the token the
+    /// node was started with (`--rpc-token`).
     #[arg(long, env = "ELECTUARY_RPC_COOKIE", conflicts_with = "rpc_token")]
     rpc_cookie: Option<PathBuf>,
     /// A fixed RPC token instead of a cookie file.

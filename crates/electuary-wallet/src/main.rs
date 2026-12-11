@@ -3,6 +3,17 @@
 mod http;
 mod store;
 
+/// `println!`, but stop quietly when standard output is closed, as when piped into `head`.
+macro_rules! out {
+    () => { out!("") };
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        if writeln!(std::io::stdout(), $($arg)*).is_err() {
+            std::process::exit(0);
+        }
+    }};
+}
+
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -421,10 +432,10 @@ async fn main() {
             OsRng.fill_bytes(&mut entropy);
             let phrase = Zeroizing::new(phrase_from_entropy(&entropy));
             entropy.zeroize();
-            println!("Your recovery phrase. Write it down and keep it offline; anyone with it can spend your coins:\n\n{}\n", phrase.as_str());
+            out!("Your recovery phrase. Write it down and keep it offline; anyone with it can spend your coins:\n\n{}\n", phrase.as_str());
             let birthday = new_wallet_birthday(network);
             if birthday > 0 {
-                println!("Birthday: block {birthday}. Note it with the phrase; restoring with --birthday {birthday} is faster.\n");
+                out!("Birthday: block {birthday}. Note it with the phrase; restoring with --birthday {birthday} is faster.\n");
             }
             let mut s = new_wallet(&cli, network, phrase, servers.clone(), Some(birthday));
             s.sync().await;
@@ -483,7 +494,7 @@ async fn main() {
                 .iter()
                 .find(|k| k.index == index)
                 .unwrap_or_else(|| fail("no receive address derived yet; run sync"));
-            println!("{}", format_address(s.network, 1, &key.addr_hash()));
+            out!("{}", format_address(s.network, 1, &key.addr_hash()));
         }
         Command::Send {
             address,
@@ -509,7 +520,7 @@ async fn main() {
             )
             .unwrap_or_else(|e| fail(e));
             let raw = payment.tx.to_bytes();
-            println!(
+            out!(
                 "Send {} to {}\nFee {} ({} bytes), change {}",
                 xsl(payment.amount),
                 format_address(network, to.version, &to.hash),
@@ -535,7 +546,7 @@ async fn main() {
                 sent_at: now(),
             });
             s.save();
-            println!(
+            out!(
                 "sent: txid {} (accepted by {})",
                 hex::encode(payment.tx.txid()),
                 accepted.join(", ")
@@ -546,7 +557,7 @@ async fn main() {
             let used = s.contents.state.used_indices();
             for k in &s.contents.state.keys {
                 let hash = k.addr_hash();
-                println!(
+                out!(
                     "{:>5}  {}  {}  {}",
                     k.index,
                     if used.contains(&k.index) {
@@ -566,7 +577,7 @@ async fn main() {
                 s.save();
             }
             for url in &s.contents.servers {
-                println!("{url}");
+                out!("{url}");
             }
         }
         Command::ForgetPending => {
@@ -574,7 +585,7 @@ async fn main() {
             let n = s.contents.state.pending.len();
             s.contents.state.pending.clear();
             s.save();
-            println!("forgot {n} pending transactions");
+            out!("forgot {n} pending transactions");
         }
         Command::Watch => watch(Session::open(&cli, network)).await,
         Command::Vault { command } => vault_command(&cli, network, command).await,
@@ -591,7 +602,7 @@ async fn main() {
                 .unwrap_or_else(|e| fail(e));
             let raw = fb.bump.to_bytes();
             let size = fb.bump.tx.to_bytes().len();
-            println!(
+            out!(
                 "Raise the fee from {} to {} ({} bytes){}",
                 xsl(fb.old_fee),
                 xsl(fb.fee),
@@ -619,7 +630,7 @@ async fn main() {
                 .state
                 .replace_pending(&old, fb.bump.tx.to_bytes(), now());
             s.save();
-            println!(
+            out!(
                 "bumped: new txid {} (accepted by {})",
                 hex::encode(fb.bump.tx.txid()),
                 accepted.join(", ")
@@ -788,10 +799,10 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
             let seed = s.seed();
             let v = add_vault(&mut s.contents.state, vault, &seed).unwrap_or_else(|e| fail(e));
             s.save();
-            println!("added {}", describe_vault(&s, v));
-            println!("Check that every cosigner sees the same security code.");
+            out!("added {}", describe_vault(&s, v));
+            out!("Check that every cosigner sees the same security code.");
             if rescan {
-                println!("The vault may be older than this wallet, so the sync starts again from the first block.");
+                out!("The vault may be older than this wallet, so the sync starts again from the first block.");
             }
             s.sync().await;
             print_balance(&s);
@@ -801,10 +812,10 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
                 s.sync().await;
             }
             if s.contents.state.vaults.is_empty() {
-                println!("no vaults; add one with `vault import`");
+                out!("no vaults; add one with `vault import`");
             }
             for v in 0..s.contents.state.vaults.len() {
-                println!("{}", describe_vault(&s, v));
+                out!("{}", describe_vault(&s, v));
                 print_account(&s, Account::Vault(v), "   ");
             }
         }
@@ -818,7 +829,7 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
                 .next_unused_in(Account::Vault(v), 0)
                 .unwrap_or_else(|| fail("every address in this vault's pool has been used"));
             let hash = state.vaults[v].vault.addr_hash_at(index);
-            println!("{}", format_address(s.network, 2, &hash));
+            out!("{}", format_address(s.network, 2, &hash));
         }
         VaultCommand::History { vault, offline } => {
             let v = pick_vault(&s, vault);
@@ -829,7 +840,7 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
         }
         VaultCommand::Export { vault } => {
             let v = pick_vault(&s, vault);
-            println!(
+            out!(
                 "{}",
                 backup_json(&s.contents.state.vaults[v].vault, network, now())
             );
@@ -839,14 +850,14 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
 
 fn print_history(history: Vec<HistoryEntry>) {
     if history.is_empty() {
-        println!("no transactions yet");
+        out!("no transactions yet");
     }
     for h in history {
         let when = h
             .height
             .map_or("pending".to_string(), |h| format!("block {h}"));
         let kind = if h.coinbase { " (mined)" } else { "" };
-        println!(
+        out!(
             "{when:>14}  {:>20}  {}{kind}",
             signed_xsl(h.net),
             hex::encode(h.txid)
@@ -860,18 +871,18 @@ fn print_account(s: &Session, account: Account, indent: &str) {
         .state
         .balance_in(account)
         .unwrap_or_else(|e| fail(e));
-    println!("{indent}spendable: {}", xsl(b.spendable));
+    out!("{indent}spendable: {}", xsl(b.spendable));
     if b.immature > 0 {
-        println!(
+        out!(
             "{indent}immature (mined, not yet spendable): {}",
             xsl(b.immature)
         );
     }
     if b.incoming > 0 {
-        println!("{indent}incoming, unconfirmed: {}", xsl(b.incoming));
+        out!("{indent}incoming, unconfirmed: {}", xsl(b.incoming));
     }
     if b.outgoing > 0 {
-        println!("{indent}outgoing, unconfirmed: {}", xsl(b.outgoing));
+        out!("{indent}outgoing, unconfirmed: {}", xsl(b.outgoing));
     }
 }
 
@@ -883,7 +894,7 @@ fn print_balance(s: &Session) {
             .state
             .balance_in(Account::Vault(v))
             .unwrap_or_else(|e| fail(e));
-        println!(
+        out!(
             "vault {}: {} spendable{}",
             wv.vault.name,
             xsl(b.spendable),

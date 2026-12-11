@@ -1,6 +1,17 @@
 //! `electuary status`: a running server's health and counters, read from its own endpoints, for
 //! operators who don't run Prometheus.
 
+/// `println!`, but stop quietly when standard output is closed, as when piped into `head`.
+macro_rules! out {
+    () => { out!("") };
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        if writeln!(std::io::stdout(), $($arg)*).is_err() {
+            std::process::exit(0);
+        }
+    }};
+}
+
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -36,14 +47,17 @@ pub async fn run(listen: &str, metrics: Option<&str>) -> i32 {
         }
     };
     let healthy = health["healthy"].as_bool() == Some(true);
-    println!(
+    out!(
         "electuary {}, {}: {}",
         health["version"].as_str().unwrap_or("?"),
         health["network"].as_str().unwrap_or("?"),
-        if healthy {
-            "healthy"
-        } else {
-            "NOT HEALTHY (not following its node)"
+        match (healthy, health["seconds_since_node_poll"].as_u64()) {
+            (true, _) => "healthy".to_string(),
+            // The first full poll comes once the server has caught up with its node.
+            (false, None) => {
+                "starting: not caught up with its node yet. That takes a few minutes the first time; if it stays like this, the server's log says why".to_string()
+            }
+            (false, Some(s)) => format!("NOT HEALTHY: its node hasn't answered for {s} s"),
         }
     );
     let tip = health["height"]
@@ -55,7 +69,7 @@ pub async fn run(listen: &str, metrics: Option<&str>) -> i32 {
     row("tip", &format!("{tip}, node last answered {poll}"));
 
     let Some(addr) = metrics else {
-        println!("\nCounters are on the metrics address: pass --metrics-listen, as the server was started with.");
+        out!("\nCounters are on the metrics address: pass --metrics-listen, as the server was started with.");
         return i32::from(!healthy);
     };
     let m = match get(&client, addr, "/metrics").await {
@@ -113,7 +127,7 @@ pub async fn run(listen: &str, metrics: Option<&str>) -> i32 {
         "node errors",
         &grouped(v("electuary_node_errors_total")).to_string(),
     );
-    println!("\nRequest and error counts are totals since the server started.");
+    out!("\nRequest and error counts are totals since the server started.");
     i32::from(!healthy)
 }
 
@@ -147,7 +161,7 @@ fn parse_metrics(body: &str) -> HashMap<String, f64> {
 }
 
 fn row(label: &str, value: &str) {
-    println!("  {:<12} {value}", format!("{label}:"));
+    out!("  {:<12} {value}", format!("{label}:"));
 }
 
 fn now_secs() -> u64 {

@@ -11,31 +11,56 @@ This guide sets up a server on a Linux machine with a domain name, using Caddy f
 - **A domain or subdomain** pointing at the machine, such as `electuary.example.com`.
 - **Ports 80 and 443** open, for Caddy to get a certificate and serve wallets.
 
-## 1. Get the server
+## 1. Give the node a fixed RPC token
 
-Pick one:
-
-- Download `electuary` from the [releases page](https://github.com/Letdown2491/electuary/releases), and check it against `SHA256SUMS`.
-- Pull the container image: `docker pull ghcr.io/letdown2491/electuary:latest`.
-- Build it with `cargo build --release -p electuary-server`.
-
-## 2. Run it
+The server talks to the node over its RPC port. The node's own `.cookie` file won't do for that: only the node's user can read it, and it changes every time the node restarts. Instead, give the node a fixed token. These commands assume the node runs as a user called `scruple` with its data in `/var/lib/scruple`; adjust the paths to match yours:
 
 ```bash
-electuary --network mainnet \
-    --rpc 127.0.0.1:18332 \
-    --rpc-cookie /path/to/node/data/.cookie \
-    --listen 127.0.0.1:8750 \
-    --trust-proxy
+sudo -u scruple sh -c 'umask 077; openssl rand -hex 32 > /var/lib/scruple/rpc-token'
 ```
 
-Keep `--listen` on `127.0.0.1`, so wallets only reach the server through Caddy. `--trust-proxy` tells it to read each wallet's address from the header Caddy adds; without it, every wallet would look like Caddy and share one set of limits. Never use `--trust-proxy` when the server is reachable directly, because then wallets could pick their own address and slip past the limits.
+Then add `--rpc-token /var/lib/scruple/rpc-token` to the command that starts the node, for example in its systemd unit, and restart it. The file stays readable only by the node's user.
 
-Every option can also be set with an environment variable, such as `ELECTUARY_RPC_COOKIE` or `ELECTUARY_TRUST_PROXY=true`; `electuary --help` lists them all.
+## 2. Install the server
 
-The first start reads the whole chain from the node, which takes a few minutes. After that, the server saves its chain to `~/.local/share/electuary/server/` (or `--data-dir`), and restarts only fetch what's new.
+Download the release for your machine from the [releases page](https://github.com/Letdown2491/electuary/releases), check it, and install it. On ARM64, use `aarch64-unknown-linux-gnu` instead:
 
-## 3. Put Caddy in front
+```bash
+V=v0.1.1 A=x86_64-unknown-linux-gnu
+curl -LO https://github.com/Letdown2491/electuary/releases/download/$V/electuary-$V-$A.tar.gz
+curl -LO https://github.com/Letdown2491/electuary/releases/download/$V/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+tar xzf electuary-$V-$A.tar.gz
+sudo install -m 755 electuary-$V-$A/electuary /usr/local/bin/
+```
+
+To build it yourself instead, run `cargo build --release -p electuary-server` and install `target/release/electuary` the same way. To use Docker, skip to [Docker Compose](#docker-compose-instead).
+
+## 3. Run it with systemd
+
+Create a user for the server, then install [`deploy/electuary.service`](../deploy/electuary.service):
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin electuary
+sudo curl -L -o /etc/systemd/system/electuary.service https://raw.githubusercontent.com/Letdown2491/electuary/$V/deploy/electuary.service
+```
+
+If your node's token isn't at `/var/lib/scruple/rpc-token`, change the `LoadCredential=` line to point at it. systemd reads the token as root when the server starts and hands the server a private copy, so the `electuary` user never needs access to the node's files. Then start it:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now electuary
+electuary status
+```
+
+The first start reads the whole chain from the node, which takes a few minutes; until then, `electuary status` says it's starting. If it stays that way, `journalctl -u electuary` shows why, such as a wrong token. The server saves its chain in `/var/lib/electuary`, so restarts only fetch what's new. It runs sandboxed: it can reach only the network and that folder.
+
+The unit sets the server's options with environment variables, which `electuary --help` lists. Two of them matter here:
+
+- It listens on `127.0.0.1:8750` only, so wallets reach it only through Caddy.
+- `ELECTUARY_TRUST_PROXY=true` tells it to read each wallet's address from the header Caddy adds; without it, every wallet would look like Caddy and share one set of limits. Never turn this on when the server is reachable directly, because then wallets could pick their own address and slip past the limits.
+
+## 4. Put Caddy in front
 
 Install [Caddy](https://caddyserver.com/docs/install) and give it this `/etc/caddy/Caddyfile`:
 
@@ -55,7 +80,7 @@ electuary.example.com {
 }
 ```
 
-Caddy gets a certificate on its own, passes the live stream's WebSocket through, and keeps no access log unless you add one. Don't add one: wallet addresses never reach the server, but IP addresses and request times still say a lot about who uses it.
+Then run `sudo systemctl reload caddy`. Caddy gets a certificate on its own, passes the live stream's WebSocket through, and keeps no access log unless you add one. Don't add one: wallet addresses never reach the server, but IP addresses and request times still say a lot about who uses it.
 
 The timeouts matter. Electuary's own HTTP server doesn't time out clients that send their headers slowly, so it relies on the proxy in front to drop them. That's another reason never to expose it directly.
 
@@ -68,12 +93,18 @@ electuary-wallet restore --server https://electuary.example.com
 
 If you prefer nginx, proxy to the same port, pass `Upgrade` and `Connection` headers for `/v1/stream`, set `X-Forwarded-For` to `$remote_addr`, keep `client_header_timeout` short (10 seconds is plenty), and turn off its access log.
 
-## 4. Keep it running
+## Docker Compose instead
 
-Either:
+[`deploy/compose.yml`](../deploy/compose.yml) runs the server and Caddy together, next to a node on the same machine, in place of steps 2 to 4. Give the node a token as in step 1, get the files with `git clone --branch v0.1.1 https://github.com/Letdown2491/electuary && cd electuary`, then put a `.env` file in `deploy/`, beside `compose.yml`, and keep it private (`chmod 600 deploy/.env`):
 
-- **systemd:** copy [`deploy/electuary.service`](../deploy/electuary.service) to `/etc/systemd/system/`, adjust the cookie path, and run `systemctl enable --now electuary`. It runs as a user called `electuary`, who must be able to read the node's `.cookie`, and it's sandboxed so it can reach only the network and its own folder.
-- **Docker Compose:** [`deploy/compose.yml`](../deploy/compose.yml) runs the server and Caddy together next to a node on the host. Set `ELECTUARY_DOMAIN` and `NODE_DATA_DIR` in a `.env` file beside it, then `docker compose -f deploy/compose.yml up -d`.
+```bash
+ELECTUARY_DOMAIN=electuary.example.com
+SCRUPLE_RPC_TOKEN=<the contents of the node's rpc-token file>
+```
+
+Then start it with `docker compose -f deploy/compose.yml up -d`, and check it with `docker compose -f deploy/compose.yml exec electuary electuary status`.
+
+## Logs
 
 The server logs only startup, new tips, reorgs and errors. It never logs addresses, IP addresses or requests.
 
@@ -86,7 +117,7 @@ For a quick look, `electuary status` prints the server's health and counters:
 
 ```text
 $ electuary status --metrics-listen 127.0.0.1:9750
-electuary 0.1.0, mainnet: healthy
+electuary 0.1.1, mainnet: healthy
   tip:         block 2113, node last answered 1 s ago
   up:          2 h 14 min
   mempool:     3 transactions in 2 batches
