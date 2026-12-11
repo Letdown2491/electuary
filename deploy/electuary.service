@@ -15,15 +15,34 @@ Environment=ELECTUARY_TRUST_PROXY=true
 ExecStart=/usr/local/bin/electuary
 Restart=on-failure
 StateDirectory=electuary
+LimitNOFILE=65536
+UMask=0077
+# The server needs only the network and its own folder. `systemd-analyze security electuary`
+# rates this unit.
 NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
 ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
 RestrictSUIDSGID=true
-LimitNOFILE=65536
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 
 [Install]
 WantedBy=multi-user.target

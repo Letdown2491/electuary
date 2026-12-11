@@ -40,6 +40,15 @@ The first start reads the whole chain from the node, which takes a few minutes. 
 Install [Caddy](https://caddyserver.com/docs/install) and give it this `/etc/caddy/Caddyfile`:
 
 ```text
+{
+    servers {
+        timeouts {
+            read_header 10s
+            idle 2m
+        }
+    }
+}
+
 electuary.example.com {
     encode zstd gzip
     reverse_proxy 127.0.0.1:8750
@@ -48,6 +57,8 @@ electuary.example.com {
 
 Caddy gets a certificate on its own, passes the live stream's WebSocket through, and keeps no access log unless you add one. Don't add one: wallet addresses never reach the server, but IP addresses and request times still say a lot about who uses it.
 
+The timeouts matter. Electuary's own HTTP server doesn't time out clients that send their headers slowly, so it relies on the proxy in front to drop them. That's another reason never to expose it directly.
+
 Check it from another machine:
 
 ```bash
@@ -55,13 +66,13 @@ curl -s https://electuary.example.com/health
 electuary-wallet restore --server https://electuary.example.com
 ```
 
-If you prefer nginx, proxy to the same port, pass `Upgrade` and `Connection` headers for `/v1/stream`, set `X-Forwarded-For` to `$remote_addr`, and turn off its access log.
+If you prefer nginx, proxy to the same port, pass `Upgrade` and `Connection` headers for `/v1/stream`, set `X-Forwarded-For` to `$remote_addr`, keep `client_header_timeout` short (10 seconds is plenty), and turn off its access log.
 
 ## 4. Keep it running
 
 Either:
 
-- **systemd:** copy [`deploy/electuary.service`](../deploy/electuary.service) to `/etc/systemd/system/`, adjust the cookie path, and run `systemctl enable --now electuary`. It runs as a user called `electuary`, who must be able to read the node's `.cookie`.
+- **systemd:** copy [`deploy/electuary.service`](../deploy/electuary.service) to `/etc/systemd/system/`, adjust the cookie path, and run `systemctl enable --now electuary`. It runs as a user called `electuary`, who must be able to read the node's `.cookie`, and it's sandboxed so it can reach only the network and its own folder.
 - **Docker Compose:** [`deploy/compose.yml`](../deploy/compose.yml) runs the server and Caddy together next to a node on the host. Set `ELECTUARY_DOMAIN` and `NODE_DATA_DIR` in a `.env` file beside it, then `docker compose -f deploy/compose.yml up -d`.
 
 The server logs only startup, new tips, reorgs and errors. It never logs addresses, IP addresses or requests.
@@ -82,7 +93,14 @@ Each wallet is counted by its IP address, or by its /64 for IPv6. Addresses are 
 | Transactions and fee bumps | Bursts of 10, then one every 5 seconds | `--seconds-per-submission` |
 | Live streams | 4 at once | `--max-streams-per-ip` |
 
-The server also caps live streams in total (`--max-streams`, 2,000 by default) and sends at most 16 block requests to the node at once. A wallet that goes over a limit gets `429 Too Many Requests` with a `Retry-After` time, and `electuary-wallet` waits and retries on its own. A normal wallet, even restoring from scratch, stays well inside these limits.
+The server also protects its node, whoever is asking:
+
+- Live streams are capped in total (`--max-streams`, 2,000 by default), and a wallet that stops reading its stream for 30 seconds is disconnected.
+- At most 16 block downloads reach the node at once. The last 32 MB of blocks served are kept in memory, so a new block that every wallet fetches costs the node one request.
+- Before passing a transaction or fee bump to the node, the server checks it the way the node will, signatures included, so junk never reaches the node. At most 4 of the coin lookups this needs run at once, and signature checks use one core each.
+- At most 500 new mempool transactions are fetched per second, so a flood can't delay new blocks.
+
+A wallet that goes over its own limit gets `429 Too Many Requests` with a `Retry-After` time. When the server itself is busy, a request that waits more than 20 seconds for its turn gets `503 Service Unavailable` with a `Retry-After` time. If the node stops answering, wallets get `502 Bad Gateway`, and the details go only to the server's log. `electuary-wallet` waits and retries on its own. A normal wallet, even restoring from scratch, stays well inside these limits.
 
 ## Being a good operator
 

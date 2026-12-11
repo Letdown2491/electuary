@@ -5,8 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use axum::body::Bytes;
 use electuary_protocol::{
-    BatchBody, BlockEntry, DsProofAlert, Fees, MempoolBatch, StreamMessage, FULL_BATCH_LIMIT,
+    encode_mempool, BatchBody, BlockEntry, DsProofAlert, Fees, MempoolBatch, StreamMessage,
+    FULL_BATCH_LIMIT,
 };
 use serde_json::json;
 use tokio::sync::broadcast;
@@ -23,6 +25,9 @@ use crate::rpc::Rpc;
 
 /// Bytes of transactions a block can hold, for fee estimates.
 const BLOCK_BYTES: u64 = 1_000_000;
+/// Most new mempool transactions fetched per poll, so a flood never delays new blocks. The rest
+/// wait for the next poll, a second later.
+const MAX_FETCH_PER_POLL: usize = 500;
 
 /// What the server knows about one block.
 pub struct Entry {
@@ -55,6 +60,8 @@ pub struct Index {
     pub last_poll: Option<std::time::Instant>,
     /// Polls that failed, for metrics.
     pub node_errors: u64,
+    /// The `/v1/mempool` answer, rebuilt whenever the mempool changes.
+    pub mempool_bytes: Bytes,
 }
 
 impl Index {
@@ -73,6 +80,7 @@ impl Index {
             alerts: Vec::new(),
             last_poll: None,
             node_errors: 0,
+            mempool_bytes: Bytes::from(encode_mempool(&[])),
         }
     }
 
@@ -136,6 +144,16 @@ impl Index {
         Some(MempoolBatch { batch_id, body })
     }
 
+    /// Rebuild the `/v1/mempool` answer after the mempool changed.
+    fn refresh_mempool(&mut self) {
+        let batches: Vec<MempoolBatch> = self
+            .batches
+            .iter()
+            .filter_map(|(id, _)| self.batch(*id))
+            .collect();
+        self.mempool_bytes = Bytes::from(encode_mempool(&batches));
+    }
+
     /// Fee estimates from the mempool: the rate at the edge of the next block, and of the next
     /// three, never below the relay minimum.
     fn estimate_fees(&self) -> Fees {
@@ -167,18 +185,15 @@ impl Index {
 pub type SharedIndex = Arc<RwLock<Index>>;
 
 /// Where stream messages go: every connected wallet.
-pub type Stream = broadcast::Sender<Arc<Vec<u8>>>;
+pub type Stream = broadcast::Sender<Bytes>;
 
 fn send(stream: &Stream, msg: StreamMessage) {
     // No receivers just means no wallets are connected.
-    let _ = stream.send(Arc::new(msg.to_bytes()));
+    let _ = stream.send(Bytes::from(msg.to_bytes()));
 }
 
 fn hash_from_hex(s: &str) -> Result<Hash32, String> {
-    hex::decode(s)
-        .ok()
-        .and_then(|b| b.try_into().ok())
-        .ok_or_else(|| format!("bad hash from node: {s:?}"))
+    xsl_core::hash_from_hex(s).ok_or_else(|| format!("bad hash from node: {s:?}"))
 }
 
 async fn node_hash_at(rpc: &Rpc, height: u64) -> Result<Option<Hash32>, String> {
@@ -329,13 +344,14 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Batch new mempool transactions and evict ones that left without confirming.
+/// Batch new mempool transactions and evict ones that left without confirming. Returns whether
+/// the mempool changed.
 async fn sync_mempool(
     rpc: &Rpc,
     index: &SharedIndex,
     stream: &Stream,
     confirmed: &HashSet<Hash32>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let resp = rpc.call("mempool", json!({})).await?;
     let listed: HashMap<Hash32, u64> = resp["txs"]
         .as_array()
@@ -370,7 +386,8 @@ async fn sync_mempool(
         idx.batches
             .retain(|(_, txids)| txids.iter().any(|t| live.contains(t)));
     }
-    if !evicted.is_empty() {
+    let changed = !evicted.is_empty();
+    if changed {
         send(stream, StreamMessage::Evict(evicted));
     }
 
@@ -380,6 +397,7 @@ async fn sync_mempool(
             .iter()
             .filter(|(t, _)| !idx.mempool.contains_key(*t) && !confirmed.contains(*t))
             .map(|(t, f)| (*t, *f))
+            .take(MAX_FETCH_PER_POLL)
             .collect()
     };
     let mut fetched = Vec::new();
@@ -395,7 +413,7 @@ async fn sync_mempool(
         }
     }
     if fetched.is_empty() {
-        return Ok(());
+        return Ok(changed);
     }
     let batch = {
         let mut idx = index.write().unwrap();
@@ -419,7 +437,7 @@ async fn sync_mempool(
     if let Some(b) = batch {
         send(stream, StreamMessage::Mempool(b));
     }
-    Ok(())
+    Ok(true)
 }
 
 fn parse_outpoint(s: &str) -> Option<xsl_core::types::OutPoint> {
@@ -479,7 +497,10 @@ pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: Cha
                 };
                 send(&stream, StreamMessage::Fees(fees));
             }
-            sync_mempool(&rpc, &index, &stream, &confirmed).await?;
+            let changed = sync_mempool(&rpc, &index, &stream, &confirmed).await?;
+            if changed || !confirmed.is_empty() {
+                index.write().unwrap().refresh_mempool();
+            }
             sync_alerts(&rpc, &index, &stream).await
         }
         .await;

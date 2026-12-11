@@ -48,10 +48,7 @@ pub fn release_checkpoints(network: Network) -> Vec<Checkpoint> {
 }
 
 fn decode(s: &str) -> Hash32 {
-    hex::decode(s)
-        .ok()
-        .and_then(|b| b.try_into().ok())
-        .expect("checkpoints are 32-byte hex")
+    xsl_core::hash_from_hex(s).expect("checkpoints are 32-byte hex")
 }
 
 /// The birthday to give a wallet made now: the block after this release's newest checkpoint.

@@ -22,3 +22,10 @@ pub mod vault;
 
 /// A 32-byte hash.
 pub type Hash32 = [u8; 32];
+
+/// A hash written as 64 hex characters, in either case.
+pub fn hash_from_hex(s: &str) -> Option<Hash32> {
+    let mut out = [0u8; 32];
+    hex::decode_to_slice(s, &mut out).ok()?;
+    Some(out)
+}

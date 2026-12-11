@@ -153,13 +153,7 @@ async fn main() {
             pruned.prune();
         }
     });
-    let state = api::AppState {
-        index,
-        rpc,
-        stream,
-        limits,
-        node_calls: Arc::new(tokio::sync::Semaphore::new(16)),
-    };
+    let state = api::AppState::new(index, rpc, stream, limits);
     if let Some(addr) = &args.metrics_listen {
         let metrics = match tokio::net::TcpListener::bind(addr).await {
             Ok(l) => l,

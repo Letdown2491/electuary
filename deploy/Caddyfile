@@ -1,4 +1,15 @@
 # Serves Electuary over HTTPS. Caddy gets the certificate itself and keeps no access log.
+{
+	servers {
+		# Electuary's own HTTP server has no header timeout, so Caddy drops clients that send
+		# headers too slowly. Live streams are unaffected once they are open.
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
 {$ELECTUARY_DOMAIN} {
 	encode zstd gzip
 	reverse_proxy 127.0.0.1:8750

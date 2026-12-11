@@ -1,7 +1,8 @@
 //! The HTTPS requests and live stream of protocol v1 (`docs/protocol-v1.md`).
 
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
@@ -12,13 +13,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use electuary_protocol::{
-    encode_alerts, encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool,
-    encode_tx_list, published_bundles, BlockEntry, Page, Status, StreamMessage, Tip,
-    MAX_SUBMISSION, PAGE_SIZE,
+    encode_alerts, encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_tx_list,
+    published_bundles, BlockEntry, Page, Status, StreamMessage, Tip, MAX_SUBMISSION, PAGE_SIZE,
 };
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use xsl_core::check;
 use xsl_core::filter::{BUNDLE_SIZE, FINALITY_DEPTH};
 use xsl_core::types::{Block, OutPoint, Output, SpentOutput, Transaction, TxBump};
@@ -26,13 +26,20 @@ use xsl_core::Hash32;
 
 use crate::index::{Index, SharedIndex, Stream};
 use crate::limits::{self, SharedLimits};
-use crate::rpc::Rpc;
+use crate::rpc::{Rpc, RpcError};
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 const NO_CACHE: &str = "no-cache";
 /// How often the server pings stream connections, and how long it waits for an answer.
 const PING_EVERY: Duration = Duration::from_secs(30);
 const PING_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a stream message may take to send before the wallet counts as gone. A wallet that
+/// stops reading would otherwise hold its connection forever.
+const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a request waits for its turn at the node before it's told to come back.
+const QUEUE_WAIT: Duration = Duration::from_secs(20);
+/// Memory for recently served blocks, which many wallets fetch soon after they're mined.
+const BLOCK_CACHE_BYTES: usize = 32 << 20;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -42,6 +49,85 @@ pub struct AppState {
     pub limits: SharedLimits,
     /// Block downloads waiting on the node at once; the rest queue.
     pub node_calls: Arc<Semaphore>,
+    /// Coin lookups for transaction checks at once, across all clients. Each can make the node
+    /// list every coin of an address, so few run together.
+    pub lookups: Arc<Semaphore>,
+    /// Signature checks at once, one per core.
+    pub checks: Arc<Semaphore>,
+    pub blocks: Arc<Mutex<BlockCache>>,
+}
+
+impl AppState {
+    pub fn new(index: SharedIndex, rpc: Rpc, stream: Stream, limits: SharedLimits) -> Self {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        Self {
+            index,
+            rpc,
+            stream,
+            limits,
+            node_calls: Arc::new(Semaphore::new(16)),
+            lookups: Arc::new(Semaphore::new(4)),
+            checks: Arc::new(Semaphore::new(cores)),
+            blocks: Arc::new(Mutex::new(BlockCache::default())),
+        }
+    }
+}
+
+/// Blocks served lately, oldest dropped first once they pass [`BLOCK_CACHE_BYTES`].
+#[derive(Default)]
+pub struct BlockCache {
+    blocks: HashMap<Hash32, Bytes>,
+    order: VecDeque<Hash32>,
+    bytes: usize,
+}
+
+impl BlockCache {
+    fn get(&self, hash: &Hash32) -> Option<Bytes> {
+        self.blocks.get(hash).cloned()
+    }
+
+    fn put(&mut self, hash: Hash32, raw: Bytes) {
+        if raw.len() > BLOCK_CACHE_BYTES || self.blocks.contains_key(&hash) {
+            return;
+        }
+        self.bytes += raw.len();
+        self.blocks.insert(hash, raw);
+        self.order.push_back(hash);
+        while self.bytes > BLOCK_CACHE_BYTES {
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(b) = self.blocks.remove(&old) {
+                self.bytes -= b.len();
+            }
+        }
+    }
+}
+
+/// Wait up to [`QUEUE_WAIT`] for a turn under `sem`.
+async fn turn(sem: &Semaphore) -> Result<SemaphorePermit<'_>, Response> {
+    match tokio::time::timeout(QUEUE_WAIT, sem.acquire()).await {
+        Ok(Ok(permit)) => Ok(permit),
+        _ => Err(busy()),
+    }
+}
+
+fn busy() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(header::RETRY_AFTER, HeaderValue::from_static("5"))],
+        "this server is busy; try again shortly",
+    )
+        .into_response()
+}
+
+/// A node error as a response: what the node said, or a gateway error if it didn't answer.
+fn node_error(e: &RpcError, rejected: StatusCode) -> Response {
+    let status = match e {
+        RpcError::Unreachable(_) => StatusCode::BAD_GATEWAY,
+        RpcError::Node(_) => rejected,
+    };
+    text(status, e.public())
 }
 
 pub fn router(state: AppState) -> Router {
@@ -91,13 +177,13 @@ fn not_found() -> Response {
     text(StatusCode::NOT_FOUND, "not found")
 }
 
-fn binary(bytes: Vec<u8>, cache: &'static str) -> Response {
+fn binary(bytes: impl Into<Bytes>, cache: &'static str) -> Response {
     (
         [
             (header::CONTENT_TYPE, "application/octet-stream"),
             (header::CACHE_CONTROL, cache),
         ],
-        bytes,
+        bytes.into(),
     )
         .into_response()
 }
@@ -136,7 +222,7 @@ async fn header_bundle(State(s): State<AppState>, Path(i): Path<u64>) -> Respons
     let Some(r) = bundle_range(&idx, i) else {
         return not_found();
     };
-    let bytes = idx.entries[r]
+    let bytes: Vec<u8> = idx.entries[r]
         .iter()
         .flat_map(|e| e.header.to_bytes())
         .collect();
@@ -216,10 +302,8 @@ async fn filter_header(State(s): State<AppState>, Path(height): Path<u64>) -> Re
 }
 
 async fn block(State(s): State<AppState>, Path(hash_hex): Path<String>) -> Response {
-    let Some(hash) = hex::decode(&hash_hex)
-        .ok()
-        .and_then(|b| Hash32::try_from(b).ok())
-        .filter(|_| hash_hex.len() == 64 && hash_hex == hash_hex.to_lowercase())
+    let Some(hash) =
+        xsl_core::hash_from_hex(&hash_hex).filter(|_| hash_hex == hash_hex.to_lowercase())
     else {
         return not_found();
     };
@@ -228,30 +312,34 @@ async fn block(State(s): State<AppState>, Path(hash_hex): Path<String>) -> Respo
     if !s.index.read().unwrap().heights.contains_key(&hash) {
         return not_found();
     }
-    let Ok(_permit) = s.node_calls.acquire().await else {
-        return text(StatusCode::SERVICE_UNAVAILABLE, "shutting down");
+    if let Some(raw) = s.blocks.lock().unwrap().get(&hash) {
+        return binary(raw, IMMUTABLE);
+    }
+    let _permit = match turn(&s.node_calls).await {
+        Ok(p) => p,
+        Err(resp) => return resp,
     };
     let resp = match s.rpc.call("get_block", json!({ "hash": hash_hex })).await {
         Ok(r) => r,
-        Err(e) => return text(StatusCode::BAD_GATEWAY, e),
+        Err(e) => return node_error(&e, StatusCode::BAD_GATEWAY),
     };
     let Ok(raw) = hex::decode(resp["raw_hex"].as_str().unwrap_or("")) else {
         return text(StatusCode::BAD_GATEWAY, "bad block from node");
     };
     match Block::from_bytes(&raw) {
-        Ok(b) if b.header.block_hash() == hash => binary(raw, IMMUTABLE),
+        Ok(b) if b.header.block_hash() == hash => {
+            let raw = Bytes::from(raw);
+            s.blocks.lock().unwrap().put(hash, raw.clone());
+            binary(raw, IMMUTABLE)
+        }
         _ => text(StatusCode::BAD_GATEWAY, "node returned the wrong block"),
     }
 }
 
 async fn mempool(State(s): State<AppState>) -> Response {
-    let idx = s.index.read().unwrap();
-    let batches: Vec<_> = idx
-        .batches
-        .iter()
-        .filter_map(|(id, _)| idx.batch(*id))
-        .collect();
-    binary(encode_mempool(&batches), NO_CACHE)
+    // Built once per change by the follower, not on every request.
+    let bytes = s.index.read().unwrap().mempool_bytes.clone();
+    binary(bytes, NO_CACHE)
 }
 
 async fn mempool_batch(State(s): State<AppState>, Path(batch_id): Path<u64>) -> Response {
@@ -275,12 +363,8 @@ async fn dsproofs(State(s): State<AppState>) -> Response {
 }
 
 fn txid_response(txid: &serde_json::Value) -> Response {
-    match txid
-        .as_str()
-        .and_then(|t| hex::decode(t).ok())
-        .filter(|t| t.len() == 32)
-    {
-        Some(t) => binary(t, NO_CACHE),
+    match txid.as_str().and_then(xsl_core::hash_from_hex) {
+        Some(t) => binary(t.to_vec(), NO_CACHE),
         None => text(StatusCode::BAD_GATEWAY, "the node returned no txid"),
     }
 }
@@ -289,8 +373,8 @@ async fn submit_tx(State(s): State<AppState>, body: Bytes) -> Response {
     let Ok(tx) = Transaction::from_bytes(&body) else {
         return text(StatusCode::BAD_REQUEST, "not a valid transaction");
     };
-    if let Err(e) = precheck(&s, tx).await {
-        return text(StatusCode::BAD_REQUEST, e);
+    if let Err(resp) = precheck(&s, tx).await {
+        return resp;
     }
     match s
         .rpc
@@ -298,7 +382,7 @@ async fn submit_tx(State(s): State<AppState>, body: Bytes) -> Response {
         .await
     {
         Ok(r) => txid_response(&r["txid"]),
-        Err(e) => text(StatusCode::BAD_REQUEST, e),
+        Err(e) => node_error(&e, StatusCode::BAD_REQUEST),
     }
 }
 
@@ -313,20 +397,24 @@ fn json_hash(v: &serde_json::Value) -> Option<Hash32> {
 }
 
 /// Check a transaction the way the node will, signatures included, so junk never reaches it.
-/// Looks up the coins it spends with one cheap call to the node.
-async fn precheck(s: &AppState, tx: Transaction) -> Result<(), String> {
-    check::check_shape(&tx)?;
+/// Looks up the coins it spends with one call to the node. Answers with the response to send
+/// when the transaction fails or can't be checked.
+async fn precheck(s: &AppState, tx: Transaction) -> Result<(), Response> {
+    let reject = |e: String| text(StatusCode::BAD_REQUEST, e);
+    check::check_shape(&tx).map_err(reject)?;
     let (spend_height, maturity) = {
         let idx = s.index.read().unwrap();
-        let tip = idx.tip().ok_or("still starting up")?;
+        let tip = idx.tip().ok_or_else(busy)?;
         (tip + 1, idx.network.coinbase_maturity())
     };
     let addrs: Vec<String> = tx.auth.iter().map(|a| hex::encode(a.addr_hash())).collect();
-    let utxos = s
-        .rpc
-        .call("utxos", json!({ "addr_hashes": addrs }))
-        .await
-        .map_err(|e| format!("can't check the transaction right now: {e}"))?;
+    let utxos = {
+        let _permit = turn(&s.lookups).await?;
+        s.rpc
+            .call("utxos", json!({ "addr_hashes": addrs }))
+            .await
+            .map_err(|e| node_error(&e, StatusCode::BAD_GATEWAY))?
+    };
     let mut found = std::collections::HashMap::new();
     for u in utxos.as_array().map(Vec::as_slice).unwrap_or_default() {
         let parsed = (|| {
@@ -351,8 +439,12 @@ async fn precheck(s: &AppState, tx: Transaction) -> Result<(), String> {
             };
             Some((outpoint, coin))
         })();
-        let (op, coin) =
-            parsed.ok_or("the node described a coin in a way this server doesn't understand")?;
+        let (op, coin) = parsed.ok_or_else(|| {
+            text(
+                StatusCode::BAD_GATEWAY,
+                "the node described a coin in a way this server doesn't understand",
+            )
+        })?;
         found.insert(op, coin);
     }
     let coins = tx
@@ -360,18 +452,16 @@ async fn precheck(s: &AppState, tx: Transaction) -> Result<(), String> {
         .iter()
         .map(|op| found.remove(op))
         .collect::<Option<Vec<_>>>()
-        .ok_or("spends a coin that doesn't exist, is already spent, or isn't covered by its signatures")?;
-    // Signature checks take milliseconds each, so they run off the async threads, a few at a
-    // time.
-    let _permit = s
-        .node_calls
-        .acquire()
-        .await
-        .map_err(|_| "shutting down".to_string())?;
+        .ok_or_else(|| {
+            reject("spends a coin that doesn't exist, is already spent, or isn't covered by its signatures".into())
+        })?;
+    // Signature checks take milliseconds each, so they run off the async threads, one per core.
+    let _permit = turn(&s.checks).await?;
     tokio::task::spawn_blocking(move || check::check_spend(&tx, &coins, spend_height, maturity))
         .await
-        .map_err(|e| format!("check failed: {e}"))?
+        .map_err(|_| text(StatusCode::INTERNAL_SERVER_ERROR, "the check failed"))?
         .map(|_| ())
+        .map_err(reject)
 }
 
 async fn submit_bump(State(s): State<AppState>, body: Bytes) -> Response {
@@ -380,8 +470,8 @@ async fn submit_bump(State(s): State<AppState>, body: Bytes) -> Response {
     };
     // The replacement spends confirmed coins like any transaction, so the same check applies.
     // The node then checks the bump's own rules: higher fee, outputs kept, shrink proofs.
-    if let Err(e) = precheck(&s, bump.tx).await {
-        return text(StatusCode::BAD_REQUEST, e);
+    if let Err(resp) = precheck(&s, bump.tx).await {
+        return resp;
     }
     match s
         .rpc
@@ -393,10 +483,10 @@ async fn submit_bump(State(s): State<AppState>, body: Bytes) -> Response {
             // carries bumps submitted here.
             let _ = s
                 .stream
-                .send(Arc::new(StreamMessage::Bump(body.to_vec()).to_bytes()));
+                .send(Bytes::from(StreamMessage::Bump(body.to_vec()).to_bytes()));
             txid_response(&r["txid"])
         }
-        Err(e) => text(StatusCode::BAD_REQUEST, e),
+        Err(e) => node_error(&e, StatusCode::BAD_REQUEST),
     }
 }
 
@@ -421,11 +511,11 @@ async fn run_stream(s: AppState, mut socket: WebSocket) {
     // Subscribe before reading the status, so nothing falls between the two.
     let mut rx = s.stream.subscribe();
     let Some(welcome) = current_status(&s.index.read().unwrap()) else {
-        let _ = socket.send(Message::Close(None)).await;
+        send(&mut socket, Message::Close(None)).await;
         return;
     };
-    let hello = StreamMessage::Welcome(welcome).to_bytes();
-    if socket.send(Message::Binary(hello.into())).await.is_err() {
+    let hello = Bytes::from(StreamMessage::Welcome(welcome).to_bytes());
+    if !send(&mut socket, Message::Binary(hello)).await {
         return;
     }
     let mut ping = tokio::time::interval(PING_EVERY);
@@ -435,19 +525,19 @@ async fn run_stream(s: AppState, mut socket: WebSocket) {
         tokio::select! {
             msg = rx.recv() => match msg {
                 Ok(bytes) => {
-                    if socket.send(Message::Binary(bytes.to_vec().into())).await.is_err() {
+                    if !send(&mut socket, Message::Binary(bytes)).await {
                         return;
                     }
                 }
                 // Too far behind: the wallet reconnects and catches up over HTTPS.
                 Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => {
-                    let _ = socket.send(Message::Close(None)).await;
+                    send(&mut socket, Message::Close(None)).await;
                     return;
                 }
             },
             _ = ping.tick() => {
                 if last_pong.elapsed() > PING_TIMEOUT
-                    || socket.send(Message::Ping(Bytes::new())).await.is_err()
+                    || !send(&mut socket, Message::Ping(Bytes::new())).await
                 {
                     return;
                 }
@@ -460,4 +550,12 @@ async fn run_stream(s: AppState, mut socket: WebSocket) {
             },
         }
     }
+}
+
+/// Send on a stream, giving up after [`SEND_TIMEOUT`]. Returns whether it went.
+async fn send(socket: &mut WebSocket, msg: Message) -> bool {
+    matches!(
+        tokio::time::timeout(SEND_TIMEOUT, socket.send(msg)).await,
+        Ok(Ok(()))
+    )
 }
