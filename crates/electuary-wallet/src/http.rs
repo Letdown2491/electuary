@@ -1,10 +1,11 @@
-//! `Server` over the `/v0` HTTP API.
+//! `Server` over HTTPS, and the live stream over WebSocket.
 
 use std::time::Duration;
 
-use electuary_client::{Error, Server, ServerInfo};
-use serde_json::Value;
-use xsl_core::Hash32;
+use electuary_client::{Error, Server};
+use electuary_protocol::StreamMessage;
+use futures_util::StreamExt;
+use tokio_tungstenite::tungstenite::Message;
 
 pub struct HttpServer {
     base: String,
@@ -22,41 +23,51 @@ impl HttpServer {
         }
     }
 
-    async fn get(&self, path: &str) -> Result<reqwest::Response, Error> {
-        let resp = self
-            .client
-            .get(format!("{}{path}", self.base))
-            .send()
+    async fn finish(&self, path: &str, resp: reqwest::Response) -> Result<Vec<u8>, Error> {
+        let status = resp.status();
+        let body = resp
+            .bytes()
             .await
-            .map_err(|e| Error::new(format!("{}: {e}", self.base)))?;
-        if resp.status().is_success() {
-            Ok(resp)
+            .map_err(|e| Error::new(format!("{}{path}: {e}", self.base)))?;
+        if status.is_success() {
+            Ok(body.to_vec())
         } else {
-            let status = resp.status();
-            let body: Value = resp.json().await.unwrap_or(Value::Null);
             Err(Error::new(format!(
                 "{}{path}: {status} {}",
                 self.base,
-                body["error"].as_str().unwrap_or("")
+                String::from_utf8_lossy(&body).trim()
             )))
         }
     }
 
-    async fn get_bytes(&self, path: &str) -> Result<Vec<u8>, Error> {
-        let resp = self.get(path).await?;
-        Ok(resp.bytes().await.map_err(Error::new)?.to_vec())
+    /// Open the live stream. Messages arrive on the returned channel until the connection ends.
+    pub async fn stream(&self) -> Result<tokio::sync::mpsc::Receiver<StreamMessage>, Error> {
+        let url = if let Some(rest) = self.base.strip_prefix("https://") {
+            format!("wss://{rest}/v1/stream")
+        } else if let Some(rest) = self.base.strip_prefix("http://") {
+            format!("ws://{rest}/v1/stream")
+        } else {
+            return Err(Error::new(format!("{} isn't an http(s) URL", self.base)));
+        };
+        let (mut ws, _) = tokio_tungstenite::connect_async(&url)
+            .await
+            .map_err(|e| Error::new(format!("{url}: {e}")))?;
+        let (tx, rx) = tokio::sync::mpsc::channel(256);
+        tokio::spawn(async move {
+            while let Some(Ok(msg)) = ws.next().await {
+                // Pings are answered by the library; wallets send nothing else.
+                if let Message::Binary(bytes) = msg {
+                    let Ok(m) = StreamMessage::from_bytes(&bytes) else {
+                        break;
+                    };
+                    if tx.send(m).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        Ok(rx)
     }
-
-    async fn get_json(&self, path: &str) -> Result<Value, Error> {
-        self.get(path).await?.json().await.map_err(Error::new)
-    }
-}
-
-fn hash(v: &Value) -> Result<Hash32, Error> {
-    v.as_str()
-        .and_then(|s| hex::decode(s).ok())
-        .and_then(|b| b.try_into().ok())
-        .ok_or_else(|| Error::new("server sent a malformed hash"))
 }
 
 impl Server for HttpServer {
@@ -64,59 +75,25 @@ impl Server for HttpServer {
         self.base.clone()
     }
 
-    async fn info(&self) -> Result<ServerInfo, Error> {
-        let v = self.get_json("/v0/info").await?;
-        Ok(ServerInfo {
-            network: v["network"].as_str().unwrap_or("").to_string(),
-            genesis_hash: hash(&v["genesis_hash"])?,
-            height: v["height"]
-                .as_u64()
-                .ok_or_else(|| Error::new("server sent no height"))?,
-            tip_hash: hash(&v["tip_hash"])?,
-            filter_header: hash(&v["filter_header"])?,
-        })
-    }
-
-    async fn headers(&self, from: u64, count: u64) -> Result<Vec<u8>, Error> {
-        self.get_bytes(&format!("/v0/headers?from={from}&count={count}"))
-            .await
-    }
-
-    async fn filters(&self, from: u64, count: u64) -> Result<Vec<u8>, Error> {
-        self.get_bytes(&format!("/v0/filters?from={from}&count={count}"))
-            .await
-    }
-
-    async fn filter_header(&self, height: u64) -> Result<(Hash32, Hash32), Error> {
-        let v = self
-            .get_json(&format!("/v0/filter-header/{height}"))
-            .await?;
-        Ok((hash(&v["block_hash"])?, hash(&v["filter_header"])?))
-    }
-
-    async fn block(&self, height: u64) -> Result<Vec<u8>, Error> {
-        self.get_bytes(&format!("/v0/block/{height}")).await
-    }
-
-    async fn submit_tx(&self, tx: &[u8]) -> Result<Hash32, Error> {
+    async fn get(&self, path: &str) -> Result<Vec<u8>, Error> {
         let resp = self
             .client
-            .post(format!("{}/v0/tx", self.base))
-            .header("content-type", "application/octet-stream")
-            .body(tx.to_vec())
+            .get(format!("{}{path}", self.base))
             .send()
             .await
             .map_err(|e| Error::new(format!("{}: {e}", self.base)))?;
-        let status = resp.status();
-        let v: Value = resp.json().await.unwrap_or(Value::Null);
-        if status.is_success() {
-            hash(&v["txid"])
-        } else {
-            Err(Error::new(format!(
-                "{} rejected the transaction: {}",
-                self.base,
-                v["error"].as_str().unwrap_or("unknown error")
-            )))
-        }
+        self.finish(path, resp).await
+    }
+
+    async fn post(&self, path: &str, body: &[u8]) -> Result<Vec<u8>, Error> {
+        let resp = self
+            .client
+            .post(format!("{}{path}", self.base))
+            .header("content-type", "application/octet-stream")
+            .body(body.to_vec())
+            .send()
+            .await
+            .map_err(|e| Error::new(format!("{}: {e}", self.base)))?;
+        self.finish(path, resp).await
     }
 }

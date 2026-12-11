@@ -108,6 +108,10 @@ pub struct WalletState {
     pub txs: Vec<WalletTx>,
     /// Sent transactions waiting to confirm.
     pub pending: Vec<PendingTx>,
+    /// Other unconfirmed transactions involving the wallet, as of the last sync: payments to it,
+    /// and spends made elsewhere with the same seed.
+    #[serde(default, with = "hex_list")]
+    pub unconfirmed: Vec<Vec<u8>>,
 }
 
 impl WalletState {
@@ -120,6 +124,7 @@ impl WalletState {
             filters: Vec::new(),
             txs: Vec::new(),
             pending: Vec::new(),
+            unconfirmed: Vec::new(),
         }
     }
 
@@ -132,6 +137,11 @@ impl WalletState {
     /// Height of the last synced block, if any.
     pub fn tip_height(&self) -> Option<u64> {
         (self.block_hashes.len() as u64).checked_sub(1)
+    }
+
+    /// Every unconfirmed transaction: the wallet's own pending ones, then the others it saw.
+    fn unconfirmed_raws(&self) -> impl Iterator<Item = &Vec<u8>> {
+        self.pending.iter().map(|p| &p.raw).chain(&self.unconfirmed)
     }
 
     /// Map from address hash to HD index.
@@ -147,7 +157,7 @@ impl WalletState {
             .txs
             .iter()
             .map(|t| &t.raw)
-            .chain(self.pending.iter().map(|p| &p.raw))
+            .chain(self.unconfirmed_raws())
         {
             if let Ok(tx) = Transaction::from_bytes(raw) {
                 let addrs = tx
@@ -219,8 +229,8 @@ impl WalletState {
             }
         }
         let mut list: Vec<WalletCoin> = Vec::new();
-        for p in &self.pending {
-            let Ok(tx) = Transaction::from_bytes(&p.raw) else {
+        for raw in self.unconfirmed_raws() {
+            let Ok(tx) = Transaction::from_bytes(raw) else {
                 continue;
             };
             for input in &tx.inputs {
@@ -304,8 +314,8 @@ impl WalletState {
                 out.push(entry(&tx, Some(wtx.height), wtx.tx_index));
             }
         }
-        for p in &self.pending {
-            if let Ok(tx) = Transaction::from_bytes(&p.raw) {
+        for raw in self.unconfirmed_raws() {
+            if let Ok(tx) = Transaction::from_bytes(raw) {
                 out.push(entry(&tx, None, 0));
             }
         }
@@ -356,9 +366,9 @@ pub struct Balance {
     pub spendable: u64,
     /// Mined but not yet mature.
     pub immature: u64,
-    /// Change from the wallet's own pending transactions.
+    /// Unconfirmed payments to the wallet, including change from its own pending transactions.
     pub incoming: u64,
-    /// Confirmed coins that pending transactions spend.
+    /// Confirmed coins that unconfirmed transactions spend.
     pub outgoing: u64,
 }
 

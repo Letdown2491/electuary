@@ -9,11 +9,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 use electuary_client::state::{PendingTx, WalletState};
-use electuary_client::{build_payment, sync, Amount, Progress, Server, SyncOptions};
+use electuary_client::{
+    build_payment, match_batch, server, sync, Amount, BatchMatch, Error, Progress, Server,
+    SyncOptions,
+};
+use electuary_protocol::StreamMessage;
 use rand_core::{OsRng, RngCore};
 use xsl_core::address::{format_address, parse_address};
 use xsl_core::keys::{phrase_from_entropy, MasterSeed};
 use xsl_core::params::{Network, GRAINS_PER_XSL};
+use xsl_core::types::Transaction;
 
 use crate::http::HttpServer;
 use crate::store::Contents;
@@ -92,6 +97,8 @@ enum Command {
     },
     /// Forget sent transactions that haven't confirmed, so their coins can be spent again.
     ForgetPending,
+    /// Stay connected and report payments as they arrive, confirmed or not. Stop with Ctrl-C.
+    Watch,
 }
 
 fn fail(msg: impl std::fmt::Display) -> ! {
@@ -178,9 +185,6 @@ fn show_progress(p: Progress) {
         Progress::Headers { done, total } if done == 0 || done % 10_000 == 0 => {
             eprintln!("headers: {done}/{total}")
         }
-        Progress::Filters { done, total } if done % 10_000 == 0 => {
-            eprintln!("filters: {done}/{total}")
-        }
         Progress::Keys { done: 0, total } => {
             eprintln!("deriving {total} addresses...")
         }
@@ -240,8 +244,13 @@ impl Session {
             .collect()
     }
 
-    /// Sync and save. The state changes only if the whole sync succeeds.
+    /// Sync and save, or stop with the error. The state changes only if the whole sync succeeds.
     async fn sync(&mut self) {
+        self.try_sync().await.unwrap_or_else(|e| fail(e));
+    }
+
+    /// Sync and save. The state changes only if the whole sync succeeds.
+    async fn try_sync(&mut self) -> Result<(), Error> {
         let mut state: WalletState = self.contents.state.clone();
         let opts = SyncOptions {
             now: now(),
@@ -255,8 +264,7 @@ impl Session {
             &mut OsRng,
             show_progress,
         )
-        .await
-        .unwrap_or_else(|e| fail(e));
+        .await?;
         for w in &report.warnings {
             eprintln!("warning: {w}");
         }
@@ -264,11 +272,16 @@ impl Session {
             eprintln!("note: a reorg replaced {} blocks", report.reorged_blocks);
         }
         eprintln!(
-            "synced to block {} ({} matching blocks, {} decoys, {} new transactions)",
-            report.tip_height, report.matched_blocks, report.decoy_blocks, report.new_txs
+            "synced to block {} ({} matching blocks, {} decoys, {} new transactions, {} unconfirmed)",
+            report.tip_height,
+            report.matched_blocks,
+            report.decoy_blocks,
+            report.new_txs,
+            report.unconfirmed_txs
         );
         self.contents.state = state;
         self.save();
+        Ok(())
     }
 }
 
@@ -423,7 +436,7 @@ async fn main() {
             }
             let mut accepted = Vec::new();
             for server in s.servers() {
-                match server.submit_tx(&raw).await {
+                match server::submit_tx(&server, &raw).await {
                     Ok(_) => accepted.push(server.label()),
                     Err(e) => eprintln!("warning: {e}"),
                 }
@@ -477,6 +490,107 @@ async fn main() {
             s.save();
             println!("forgot {n} pending transactions");
         }
+        Command::Watch => watch(Session::open(&cli, network)).await,
+    }
+}
+
+/// A random delay of `min` to `max` seconds, so a wallet's requests don't line up with the
+/// stream message that prompted them.
+async fn random_delay(min: u64, max: u64) {
+    let ms = min * 1000 + u64::from(OsRng.next_u32()) % ((max - min) * 1000 + 1);
+    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+}
+
+/// Follow one server's live stream, reconnecting as needed.
+async fn watch(mut s: Session) -> ! {
+    s.sync().await;
+    print_balance(&s);
+    loop {
+        let servers = s.servers();
+        let server = &servers[OsRng.next_u32() as usize % servers.len()];
+        let mut rx = match server.stream().await {
+            Ok(rx) => rx,
+            Err(e) => {
+                eprintln!("warning: {e}");
+                random_delay(5, 30).await;
+                continue;
+            }
+        };
+        eprintln!("watching {} (Ctrl-C to stop)", server.label());
+        while let Some(msg) = rx.recv().await {
+            let before = s.contents.state.balance().ok();
+            match msg {
+                StreamMessage::Block { .. } | StreamMessage::Reorg { .. } => {
+                    // Every wallet syncs on a new block, so this request says nothing about
+                    // this one. Catch up on anything queued first.
+                    while let Ok(m) = rx.try_recv() {
+                        if let StreamMessage::Mempool(b) = m {
+                            take_batch(&mut s, &b);
+                        }
+                    }
+                    random_delay(1, 5).await;
+                    if let Err(e) = s.try_sync().await {
+                        eprintln!("warning: {e}");
+                    }
+                }
+                StreamMessage::Mempool(b) => {
+                    if take_batch(&mut s, &b) {
+                        random_delay(2, 10).await;
+                        if let Err(e) = s.try_sync().await {
+                            eprintln!("warning: {e}");
+                        }
+                    }
+                }
+                StreamMessage::Evict(txids) => {
+                    let state = &mut s.contents.state;
+                    let n = state.unconfirmed.len();
+                    state.unconfirmed.retain(|raw| {
+                        Transaction::from_bytes(raw).is_ok_and(|t| !txids.contains(&t.txid()))
+                    });
+                    if state.unconfirmed.len() != n {
+                        s.save();
+                    }
+                }
+                _ => {}
+            }
+            if s.contents.state.balance().ok() != before {
+                print_balance(&s);
+            }
+        }
+        eprintln!("lost the connection to {}; reconnecting", server.label());
+        random_delay(2, 10).await;
+        if let Err(e) = s.try_sync().await {
+            eprintln!("warning: {e}");
+        }
+    }
+}
+
+/// Add a live mempool batch's transactions to the wallet. Returns true if the batch is a
+/// matching filter, which needs a sync to fetch.
+fn take_batch(s: &mut Session, batch: &electuary_protocol::MempoolBatch) -> bool {
+    match match_batch(&s.contents.state, batch) {
+        Ok(BatchMatch::Found(txs)) => {
+            let state = &mut s.contents.state;
+            let known: std::collections::HashSet<_> = state
+                .unconfirmed
+                .iter()
+                .chain(state.pending.iter().map(|p| &p.raw))
+                .chain(state.txs.iter().map(|t| &t.raw))
+                .cloned()
+                .collect();
+            let new: Vec<Vec<u8>> = txs.into_iter().filter(|t| !known.contains(t)).collect();
+            if !new.is_empty() {
+                state.unconfirmed.extend(new);
+                s.save();
+            }
+            false
+        }
+        Ok(BatchMatch::Fetch) => true,
+        Ok(BatchMatch::Nothing) => false,
+        Err(e) => {
+            eprintln!("warning: {e}");
+            false
+        }
     }
 }
 
@@ -486,12 +600,11 @@ fn print_balance(s: &Session) {
     if b.immature > 0 {
         println!("immature (mined, not yet spendable): {}", xsl(b.immature));
     }
-    if b.outgoing > 0 || b.incoming > 0 {
-        println!(
-            "pending: {} out, {} change back",
-            xsl(b.outgoing),
-            xsl(b.incoming)
-        );
+    if b.incoming > 0 {
+        println!("incoming, unconfirmed: {}", xsl(b.incoming));
+    }
+    if b.outgoing > 0 {
+        println!("outgoing, unconfirmed: {}", xsl(b.outgoing));
     }
 }
 

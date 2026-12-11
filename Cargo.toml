@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/xsl-core", "crates/electuary-client", "crates/electuary-server", "crates/electuary-wallet"]
+members = ["crates/xsl-core", "crates/electuary-protocol", "crates/electuary-client", "crates/electuary-server", "crates/electuary-wallet"]
 exclude = ["tools/filter-vectors"]
 
 [workspace.package]

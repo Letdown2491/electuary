@@ -1,5 +1,5 @@
-//! Electuary server: follows a trusted Scruple node and serves compact block filters, headers and
-//! blocks to light wallets, without learning which addresses they own.
+//! Electuary server: follows a trusted Scruple node and serves headers, block filters, blocks and a
+//! live stream to light wallets, without learning which addresses they own.
 
 mod api;
 mod index;
@@ -48,10 +48,10 @@ async fn main() {
         }
     };
     let rpc = rpc::Rpc::new(&args.rpc, auth);
-    let index = Arc::new(RwLock::new(index::Index {
-        network,
-        entries: Vec::new(),
-    }));
+    let index = Arc::new(RwLock::new(index::Index::new(network)));
+    // Room for a burst of blocks; a wallet that falls further behind is disconnected and
+    // catches up over HTTPS.
+    let (stream, _) = tokio::sync::broadcast::channel(1024);
 
     let listener = match tokio::net::TcpListener::bind(&args.listen).await {
         Ok(l) => l,
@@ -66,8 +66,8 @@ async fn main() {
         network.name(),
         args.listen
     );
-    tokio::spawn(index::follow(rpc.clone(), index.clone()));
-    let app = api::router(api::AppState { index, rpc });
+    tokio::spawn(index::follow(rpc.clone(), index.clone(), stream.clone()));
+    let app = api::router(api::AppState { index, rpc, stream });
     if let Err(e) = axum::serve(listener, app).await {
         eprintln!("error: {e}");
         std::process::exit(1);

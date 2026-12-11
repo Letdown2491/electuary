@@ -221,3 +221,61 @@ fn signed_spends_pass_scruple_validation() {
         verify_signature(pubkey, &sighash, sig).expect("verifies");
     }
 }
+
+/// LWMA retargeting over chains with irregular, sometimes backwards timestamps.
+#[test]
+fn difficulty_matches_scruple() {
+    use rand_core::RngCore;
+    use scruple::pow as spow;
+    use xsl_core::pow;
+
+    let mut rng = ChaCha20Rng::from_seed([3u8; 32]);
+    for (net, snet) in NETWORKS {
+        let params = NetworkParams::for_network(snet);
+        let genesis = genesis_block(&params).header;
+        let mut theirs = vec![genesis];
+        for _ in 0..400 {
+            let last = theirs.last().unwrap();
+            // Mostly normal gaps, with fast blocks, long stalls and timestamps that go backwards.
+            let step = match rng.next_u32() % 10 {
+                0 => 1,
+                1 => 4_000,
+                2 => 0,
+                _ => u64::from(rng.next_u32() % 900),
+            };
+            let ts = if rng.next_u32() % 15 == 0 {
+                last.timestamp.saturating_sub(200)
+            } else {
+                last.timestamp + step
+            };
+            let window = &theirs[theirs.len().saturating_sub(61)..];
+            let bits = spow::next_target_bits(&params, window);
+            let ours_window: Vec<xsl_core::types::BlockHeader> = window
+                .iter()
+                .map(|h| xsl_core::types::BlockHeader::from_bytes(&h.to_bytes()).unwrap())
+                .collect();
+            assert_eq!(pow::next_target_bits(net, &ours_window), bits);
+            assert_eq!(
+                pow::work_from_bits(bits).unwrap().to_be_bytes(),
+                spow::work_from_bits(bits).unwrap().to_be_bytes()
+            );
+            let mut next = last.clone();
+            next.prev_hash = last.block_hash();
+            next.timestamp = ts;
+            next.target_bits = bits;
+            theirs.push(next);
+        }
+    }
+    for _ in 0..2_000 {
+        let bits = rng.next_u32();
+        let ours = pow::bits_to_target(bits);
+        let theirs = spow::bits_to_target(bits).ok();
+        assert_eq!(
+            ours.map(|t| t.to_be_bytes()),
+            theirs.map(|t| t.to_be_bytes())
+        );
+        if let (Some(o), Some(t)) = (ours, theirs) {
+            assert_eq!(pow::target_to_bits(o), spow::target_to_bits(t));
+        }
+    }
+}

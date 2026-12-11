@@ -3,19 +3,21 @@
 use std::cell::RefCell;
 
 use electuary_client::state::WalletState;
-use electuary_client::{
-    build_payment, sync, Amount, Error, Server, ServerInfo, SyncOptions, SyncReport,
+use electuary_client::{build_payment, sync, Amount, Error, Server, SyncOptions, SyncReport};
+use electuary_protocol::{
+    encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool, encode_tx_list,
+    published_bundles, BatchBody, BlockEntry, Fees, MempoolBatch, Page, Status, Tip, PAGE_SIZE,
 };
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use xsl_core::address::Address;
-use xsl_core::codec::write_varint;
 use xsl_core::filter::{
     block_filter, block_filter_elements, build_filter, filter_hash, filter_header,
-    GENESIS_PREV_FILTER_HEADER,
+    mempool_filter_key, BUNDLE_SIZE, GENESIS_PREV_FILTER_HEADER,
 };
 use xsl_core::keys::MasterSeed;
 use xsl_core::params::{Network, BLOCK_REWARD};
+use xsl_core::pow::next_target_bits;
 use xsl_core::types::{Block, BlockHeader, Output, Transaction};
 use xsl_core::Hash32;
 
@@ -23,12 +25,15 @@ const PHRASE: &str = "legal winner thank year wave sausage worth useful legal wi
     year wave sausage worth useful legal winner thank year wave sausage worth title";
 const NET: Network = Network::Devnet;
 
-/// A chain held in memory and served honestly, or with one filter altered.
+/// A chain and mempool held in memory and served honestly, or with one filter altered.
 struct Mock {
     name: &'static str,
     blocks: RefCell<Vec<Block>>,
+    mempool: RefCell<Vec<(u64, Vec<Transaction>)>>,
     /// Height whose filter is served without its first element.
     omit_at: Option<u64>,
+    /// Requests served, for checking what the wallet asked for.
+    log: RefCell<Vec<String>>,
 }
 
 impl Mock {
@@ -36,7 +41,9 @@ impl Mock {
         Self {
             name,
             blocks: RefCell::new(blocks),
+            mempool: RefCell::new(Vec::new()),
             omit_at: None,
+            log: RefCell::new(Vec::new()),
         }
     }
 
@@ -59,6 +66,123 @@ impl Mock {
             })
             .collect()
     }
+
+    fn tip(&self) -> u64 {
+        self.blocks.borrow().len() as u64 - 1
+    }
+
+    /// Batches up to 2 transactions are sent in full, larger ones as filters.
+    fn batch(&self, id: u64, txs: &[Transaction]) -> MempoolBatch {
+        let body = if txs.len() <= 2 {
+            BatchBody::Full(txs.iter().map(Transaction::to_bytes).collect())
+        } else {
+            let elements: Vec<Hash32> = txs
+                .iter()
+                .flat_map(|t| t.outputs.iter().map(|o| o.addr_hash))
+                .collect();
+            BatchBody::Filter {
+                tx_count: txs.len() as u64,
+                filter: build_filter(&mempool_filter_key(id), &elements),
+            }
+        };
+        MempoolBatch { batch_id: id, body }
+    }
+
+    fn serve(&self, path: &str) -> Option<Vec<u8>> {
+        let parts: Vec<&str> = path.trim_start_matches("/v1/").split('/').collect();
+        let num = |i: usize| parts.get(i).and_then(|p| p.parse::<u64>().ok());
+        let blocks = self.blocks.borrow();
+        let tip = self.tip();
+        match parts[0] {
+            "status" => Some(
+                Status {
+                    genesis_hash: NET.genesis_hash(),
+                    tip: Tip {
+                        height: tip,
+                        block_hash: blocks[tip as usize].header.block_hash(),
+                        filter_header: self.filter_headers()[tip as usize],
+                    },
+                    fees: Fees {
+                        minimum: 1,
+                        normal: 1,
+                        priority: 1,
+                    },
+                }
+                .to_bytes(),
+            ),
+            "headers" | "filters" => {
+                let i = num(1)?;
+                if i >= published_bundles(tip) {
+                    return None;
+                }
+                let range = (i * BUNDLE_SIZE)..((i + 1) * BUNDLE_SIZE);
+                Some(if parts[0] == "headers" {
+                    range
+                        .flat_map(|h| blocks[h as usize].header.to_bytes())
+                        .collect()
+                } else {
+                    let filters: Vec<Vec<u8>> = range.map(|h| self.filter(h)).collect();
+                    encode_filter_bundle(i, &filters)
+                })
+            }
+            "page" => {
+                let p = num(1)?;
+                let start = p * PAGE_SIZE;
+                if start > tip {
+                    return None;
+                }
+                let end = (start + PAGE_SIZE - 1).min(tip);
+                Some(
+                    Page {
+                        index: p,
+                        entries: (start..=end)
+                            .map(|h| BlockEntry {
+                                header: blocks[h as usize].header.clone(),
+                                filter: self.filter(h),
+                            })
+                            .collect(),
+                    }
+                    .to_bytes(),
+                )
+            }
+            "checkpoints" => {
+                let fh = self.filter_headers();
+                let cps: Vec<Hash32> = fh
+                    .iter()
+                    .skip(BUNDLE_SIZE as usize - 1)
+                    .step_by(BUNDLE_SIZE as usize)
+                    .copied()
+                    .collect();
+                Some(encode_checkpoints(&cps))
+            }
+            "filter-header" => {
+                let h = num(1)? as usize;
+                let b = blocks.get(h)?;
+                Some(encode_filter_header(
+                    &b.header.block_hash(),
+                    &self.filter_headers()[h],
+                ))
+            }
+            "block" => blocks
+                .iter()
+                .find(|b| hex::encode(b.header.block_hash()) == parts[1])
+                .map(Block::to_bytes),
+            "mempool" => {
+                let pool = self.mempool.borrow();
+                match num(1) {
+                    None => {
+                        let batches: Vec<_> =
+                            pool.iter().map(|(id, txs)| self.batch(*id, txs)).collect();
+                        Some(encode_mempool(&batches))
+                    }
+                    Some(id) => pool.iter().find(|(i, _)| *i == id).map(|(_, txs)| {
+                        encode_tx_list(&txs.iter().map(Transaction::to_bytes).collect::<Vec<_>>())
+                    }),
+                }
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Server for Mock {
@@ -66,49 +190,18 @@ impl Server for Mock {
         self.name.to_string()
     }
 
-    async fn info(&self) -> Result<ServerInfo, Error> {
-        let blocks = self.blocks.borrow();
-        Ok(ServerInfo {
-            network: NET.name().into(),
-            genesis_hash: NET.genesis_hash(),
-            height: blocks.len() as u64 - 1,
-            tip_hash: blocks.last().unwrap().header.block_hash(),
-            filter_header: *self.filter_headers().last().unwrap(),
-        })
+    async fn get(&self, path: &str) -> Result<Vec<u8>, Error> {
+        self.log.borrow_mut().push(path.to_string());
+        self.serve(path)
+            .ok_or_else(|| Error::new(format!("{}{path}: 404", self.name)))
     }
 
-    async fn headers(&self, from: u64, count: u64) -> Result<Vec<u8>, Error> {
-        let blocks = self.blocks.borrow();
-        Ok(blocks
-            .iter()
-            .skip(from as usize)
-            .take(count as usize)
-            .flat_map(|b| b.header.to_bytes())
-            .collect())
-    }
-
-    async fn filters(&self, from: u64, count: u64) -> Result<Vec<u8>, Error> {
-        let len = self.blocks.borrow().len() as u64;
-        let mut out = Vec::new();
-        for h in from..(from + count).min(len) {
-            let f = self.filter(h);
-            write_varint(&mut out, f.len() as u64);
-            out.extend_from_slice(&f);
-        }
-        Ok(out)
-    }
-
-    async fn filter_header(&self, height: u64) -> Result<(Hash32, Hash32), Error> {
-        let hash = self.blocks.borrow()[height as usize].header.block_hash();
-        Ok((hash, self.filter_headers()[height as usize]))
-    }
-
-    async fn block(&self, height: u64) -> Result<Vec<u8>, Error> {
-        Ok(self.blocks.borrow()[height as usize].to_bytes())
-    }
-
-    async fn submit_tx(&self, tx: &[u8]) -> Result<Hash32, Error> {
-        Ok(Transaction::from_bytes(tx).map_err(Error::new)?.txid())
+    async fn post(&self, path: &str, body: &[u8]) -> Result<Vec<u8>, Error> {
+        assert_eq!(path, "/v1/tx");
+        Ok(Transaction::from_bytes(body)
+            .map_err(Error::new)?
+            .txid()
+            .to_vec())
     }
 }
 
@@ -116,6 +209,10 @@ impl Server for Mock {
 fn push_block(chain: &mut Vec<Block>, reward_to: Hash32, txs: Vec<Transaction>) {
     let height = chain.len() as u64;
     let prev = chain.last().unwrap().header.clone();
+    let headers: Vec<BlockHeader> = chain[chain.len().saturating_sub(61)..]
+        .iter()
+        .map(|b| b.header.clone())
+        .collect();
     let mut all = vec![Transaction {
         coinbase_height: Some(height),
         inputs: vec![],
@@ -133,7 +230,7 @@ fn push_block(chain: &mut Vec<Block>, reward_to: Hash32, txs: Vec<Transaction>) 
             prev_hash: prev.block_hash(),
             merkle_root: Block::compute_merkle_root(&all),
             timestamp: prev.timestamp + 300,
-            target_bits: prev.target_bits,
+            target_bits: next_target_bits(NET, &headers),
             nonce: height,
         },
         transactions: all,
@@ -193,9 +290,19 @@ fn a_server_that_omits_an_address_is_caught() {
     let mut liar = Mock::new("liar", chain);
     liar.omit_at = Some(1);
     // The wallet takes headers and filters from the last of the highest servers: the honest one.
+    // It finds the block where the liar's filters part from its own, checks it, and drops the
+    // liar.
     let mut state = WalletState::new(NET);
-    let err = run(&mut state, &seed, &[liar, honest]).unwrap_err();
-    assert!(err.0.contains("liar"), "{err}");
+    let report = run(&mut state, &seed, &[liar, honest]).unwrap();
+    assert!(
+        report.warnings.iter().any(|w| w.contains("liar")),
+        "{:?}",
+        report.warnings
+    );
+    assert_eq!(
+        state.balance().unwrap().spendable + state.balance().unwrap().immature,
+        BLOCK_REWARD
+    );
 }
 
 #[test]
@@ -210,7 +317,7 @@ fn a_lying_primary_is_caught_too() {
     // The wallet takes headers and filters from the last of the highest servers: the liar.
     let mut state = WalletState::new(NET);
     let err = run(&mut state, &seed, &[honest, liar]).unwrap_err();
-    assert!(err.0.contains("don't match"), "{err}");
+    assert!(err.0.starts_with("liar's filter for block 1"), "{err}");
 }
 
 #[test]
@@ -289,4 +396,143 @@ fn payments_spend_change_and_settle() {
     assert_eq!(state.next_unused(1), 3, "change went to index 1");
     let all = build_payment(&state, &seed, &to, Amount::All, 1, &mut rng).unwrap();
     assert_eq!((all.change, all.amount + all.fee), (0, pay.change));
+}
+
+#[test]
+fn long_chains_sync_from_bundles_then_pages() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mine = seed.key_at(0).address_hash();
+    let mut chain = vec![NET.genesis_block()];
+    for h in 1..1_150u64 {
+        let to = if h == 500 || h == 1_120 {
+            mine
+        } else {
+            STRANGER
+        };
+        push_block(&mut chain, to, vec![]);
+    }
+    let server = Mock::new("honest", chain.clone());
+    let mut state = WalletState::new(NET);
+    let report = run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    assert_eq!(report.tip_height, 1_149);
+    assert_eq!(report.matched_blocks, 2);
+    assert_eq!(state.history().len(), 2);
+    let gets: Vec<String> = server
+        .log
+        .borrow()
+        .iter()
+        .filter(|p| !p.starts_with("/v1/block/"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        gets,
+        [
+            "/v1/status",
+            "/v1/headers/0",
+            "/v1/filters/0",
+            "/v1/page/10",
+            "/v1/page/11",
+            "/v1/mempool"
+        ]
+    );
+
+    // The next sync starts 100 blocks back, from pages, and only scans what's new.
+    server.log.borrow_mut().clear();
+    push_block(&mut chain, mine, vec![]);
+    *server.blocks.borrow_mut() = chain;
+    let report = run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    assert_eq!((report.tip_height, report.matched_blocks), (1_150, 1));
+    assert_eq!(state.history().len(), 3);
+    assert!(server.log.borrow().contains(&"/v1/page/10".to_string()));
+    assert!(!server
+        .log
+        .borrow()
+        .iter()
+        .any(|p| p.starts_with("/v1/headers/") || p.starts_with("/v1/filters/")));
+}
+
+#[test]
+fn a_lying_server_is_caught_through_a_checkpoint() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
+    for _ in 2..1_100 {
+        push_block(&mut chain, STRANGER, vec![]);
+    }
+    let honest = Mock::new("honest", chain.clone());
+    let mut liar = Mock::new("liar", chain);
+    liar.omit_at = Some(1);
+    let mut state = WalletState::new(NET);
+    let report = run(&mut state, &seed, &[liar, honest]).unwrap();
+    assert!(report.warnings.iter().any(|w| w.starts_with("liar serves")));
+    assert_eq!(state.history().len(), 1);
+}
+
+#[test]
+fn a_chain_with_the_wrong_difficulty_is_rejected() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    for _ in 0..5 {
+        push_block(&mut chain, STRANGER, vec![]);
+    }
+    // Make block 3 easier than the rules allow (devnet's floor is the easiest target, so go
+    // harder instead) and relink the blocks after it.
+    chain[3].header.target_bits = 0x1f00_ffff;
+    for h in 4..chain.len() {
+        chain[h].header.prev_hash = chain[h - 1].header.block_hash();
+    }
+    let server = Mock::new("faker", chain);
+    let mut state = WalletState::new(NET);
+    let err = run(&mut state, &seed, &[server]).unwrap_err();
+    assert!(err.0.contains("wrong difficulty"), "{err}");
+}
+
+#[test]
+fn unconfirmed_payments_show_as_incoming() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mine = seed.key_at(0).address_hash();
+    let mut chain = vec![NET.genesis_block()];
+    for _ in 0..3 {
+        push_block(&mut chain, STRANGER, vec![]);
+    }
+    let pay = |to: Hash32, amount: u64, nonce: u64| Transaction {
+        // A coinbase-shaped stand-in: the wallet only reads the outputs.
+        coinbase_height: Some(1_000_000 + nonce),
+        inputs: vec![],
+        outputs: vec![Output {
+            addr_version: 1,
+            addr_hash: to,
+            amount,
+        }],
+        auth: vec![],
+    };
+    let server = Mock::new("honest", chain);
+    // One small batch sent in full, and one large batch sent as a filter.
+    server
+        .mempool
+        .borrow_mut()
+        .push((10, vec![pay(mine, 7_000, 1)]));
+    server.mempool.borrow_mut().push((
+        11,
+        vec![
+            pay(STRANGER, 1, 2),
+            pay(seed.key_at(2).address_hash(), 9_000, 3),
+            pay(STRANGER, 1, 4),
+        ],
+    ));
+    let mut state = WalletState::new(NET);
+    let report = run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    assert_eq!(report.unconfirmed_txs, 2);
+    assert_eq!(state.balance().unwrap().incoming, 16_000);
+    assert!(server.log.borrow().contains(&"/v1/mempool/11".to_string()));
+    assert_eq!(
+        state.next_unused(0),
+        4,
+        "unconfirmed payments use up addresses"
+    );
+
+    // Once the batches leave the mempool, so do the payments.
+    server.mempool.borrow_mut().clear();
+    run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    assert_eq!(state.balance().unwrap().incoming, 0);
 }

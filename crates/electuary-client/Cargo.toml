@@ -8,6 +8,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+electuary-protocol = { path = "../electuary-protocol" }
 hex = "0.4"
 rand_core = "0.6"
 serde = { version = "1", features = ["derive"] }

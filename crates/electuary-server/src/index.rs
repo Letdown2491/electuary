@@ -1,37 +1,143 @@
-//! Follows the node's best chain and keeps every block's header, filter and filter header.
+//! Follows the node: its best chain (headers, filters, filter headers) and its mempool (batched
+//! for the stream), and turns every change into stream messages.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use electuary_protocol::{
+    BatchBody, BlockEntry, Fees, MempoolBatch, StreamMessage, FULL_BATCH_LIMIT,
+};
 use serde_json::json;
-use xsl_core::filter::{block_filter, filter_hash, filter_header, GENESIS_PREV_FILTER_HEADER};
-use xsl_core::params::Network;
-use xsl_core::types::{Block, BlockHeader};
+use tokio::sync::broadcast;
+use xsl_core::filter::{
+    block_filter, build_filter, filter_hash, filter_header, mempool_filter_key,
+    GENESIS_PREV_FILTER_HEADER,
+};
+use xsl_core::params::{Network, MIN_RELAY_FEE_PER_BYTE};
+use xsl_core::types::{Block, BlockHeader, Transaction};
 use xsl_core::Hash32;
 
 use crate::rpc::Rpc;
 
+/// Bytes of transactions a block can hold, for fee estimates.
+const BLOCK_BYTES: u64 = 1_000_000;
+
 /// What the server knows about one block.
 pub struct Entry {
-    /// The 85-byte header.
-    pub header: [u8; BlockHeader::LEN],
-    /// The block hash.
+    pub header: BlockHeader,
     pub hash: Hash32,
-    /// The serialized v1 filter.
     pub filter: Vec<u8>,
-    /// The filter header.
     pub filter_header: Hash32,
 }
 
-/// The chain as the server follows it, from genesis to the tip.
+/// An unconfirmed transaction the server has batched.
+pub struct MempoolTx {
+    pub raw: Vec<u8>,
+    pub fee: u64,
+    /// Polls in a row the node hasn't listed it; evicted at 2.
+    missing: u8,
+}
+
+/// The chain and mempool as the server follows them.
 pub struct Index {
-    /// The network the node runs.
     pub network: Network,
-    /// One entry per height.
     pub entries: Vec<Entry>,
+    pub heights: HashMap<Hash32, u64>,
+    pub mempool: HashMap<Hash32, MempoolTx>,
+    /// Batch ids in order, each with its txids.
+    pub batches: Vec<(u64, Vec<Hash32>)>,
+    pub fees: Fees,
+}
+
+impl Index {
+    pub fn new(network: Network) -> Self {
+        Self {
+            network,
+            entries: Vec::new(),
+            heights: HashMap::new(),
+            mempool: HashMap::new(),
+            batches: Vec::new(),
+            fees: Fees {
+                minimum: MIN_RELAY_FEE_PER_BYTE,
+                normal: MIN_RELAY_FEE_PER_BYTE,
+                priority: MIN_RELAY_FEE_PER_BYTE,
+            },
+        }
+    }
+
+    /// Tip height, if any block is indexed.
+    pub fn tip(&self) -> Option<u64> {
+        (self.entries.len() as u64).checked_sub(1)
+    }
+
+    /// A batch as it stands now: its transactions still in the mempool, in full while they're
+    /// small, otherwise as a filter. `None` once none are left.
+    pub fn batch(&self, batch_id: u64) -> Option<MempoolBatch> {
+        let (_, txids) = self.batches.iter().find(|(id, _)| *id == batch_id)?;
+        let txs: Vec<&Vec<u8>> = txids
+            .iter()
+            .filter_map(|t| self.mempool.get(t).map(|m| &m.raw))
+            .collect();
+        if txs.is_empty() {
+            return None;
+        }
+        let size: usize = txs.iter().map(|t| t.len()).sum();
+        let body = if size <= FULL_BATCH_LIMIT {
+            BatchBody::Full(txs.into_iter().cloned().collect())
+        } else {
+            let mut elements = Vec::new();
+            for raw in &txs {
+                if let Ok(tx) = Transaction::from_bytes(raw) {
+                    elements.extend(tx.outputs.iter().map(|o| o.addr_hash));
+                    elements.extend(tx.auth.iter().map(|a| a.addr_hash()));
+                }
+            }
+            BatchBody::Filter {
+                tx_count: txs.len() as u64,
+                filter: build_filter(&mempool_filter_key(batch_id), &elements),
+            }
+        };
+        Some(MempoolBatch { batch_id, body })
+    }
+
+    /// Fee estimates from the mempool: the rate at the edge of the next block, and of the next
+    /// three, never below the relay minimum.
+    fn estimate_fees(&self) -> Fees {
+        let mut rates: Vec<(u64, u64)> = self
+            .mempool
+            .values()
+            .map(|m| (m.fee / (m.raw.len() as u64).max(1), m.raw.len() as u64))
+            .collect();
+        rates.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+        let rate_at = |depth: u64| {
+            let mut total = 0;
+            for (rate, size) in &rates {
+                total += size;
+                if total >= depth {
+                    return (*rate).max(MIN_RELAY_FEE_PER_BYTE);
+                }
+            }
+            MIN_RELAY_FEE_PER_BYTE
+        };
+        let normal = rate_at(3 * BLOCK_BYTES);
+        Fees {
+            minimum: MIN_RELAY_FEE_PER_BYTE,
+            normal,
+            priority: rate_at(BLOCK_BYTES).max(normal),
+        }
+    }
 }
 
 pub type SharedIndex = Arc<RwLock<Index>>;
+
+/// Where stream messages go: every connected wallet.
+pub type Stream = broadcast::Sender<Arc<Vec<u8>>>;
+
+fn send(stream: &Stream, msg: StreamMessage) {
+    // No receivers just means no wallets are connected.
+    let _ = stream.send(Arc::new(msg.to_bytes()));
+}
 
 fn hash_from_hex(s: &str) -> Result<Hash32, String> {
     hex::decode(s)
@@ -40,7 +146,6 @@ fn hash_from_hex(s: &str) -> Result<Hash32, String> {
         .ok_or_else(|| format!("bad hash from node: {s:?}"))
 }
 
-/// The node's block hash at `height`, if it has one.
 async fn node_hash_at(rpc: &Rpc, height: u64) -> Result<Option<Hash32>, String> {
     let resp = rpc
         .call("get_headers", json!({ "from_height": height, "count": 1 }))
@@ -53,7 +158,6 @@ async fn node_hash_at(rpc: &Rpc, height: u64) -> Result<Option<Hash32>, String> 
     }
 }
 
-/// Fetch and decode the node's block at `height`.
 async fn node_block_at(rpc: &Rpc, height: u64) -> Result<Block, String> {
     let resp = rpc.call("get_block", json!({ "height": height })).await?;
     let raw = hex::decode(resp["raw_hex"].as_str().unwrap_or(""))
@@ -61,8 +165,12 @@ async fn node_block_at(rpc: &Rpc, height: u64) -> Result<Block, String> {
     Block::from_bytes(&raw).map_err(|e| format!("can't decode block {height}: {e}"))
 }
 
-/// Bring the index level with the node. Returns the number of blocks added.
-async fn sync_once(rpc: &Rpc, index: &SharedIndex) -> Result<u64, String> {
+/// Bring the chain level with the node. Returns the txids confirmed by new blocks.
+async fn sync_chain(
+    rpc: &Rpc,
+    index: &SharedIndex,
+    stream: &Stream,
+) -> Result<HashSet<Hash32>, String> {
     let info = rpc.call("info", json!({})).await?;
     let network = index.read().unwrap().network;
     if info["network"].as_str() != Some(network.name()) {
@@ -74,11 +182,13 @@ async fn sync_once(rpc: &Rpc, index: &SharedIndex) -> Result<u64, String> {
     }
     let node_height = info["height"].as_u64().ok_or("node info has no height")?;
     let node_tip = hash_from_hex(info["tip_hash"].as_str().unwrap_or(""))?;
+    let mut confirmed = HashSet::new();
     if index.read().unwrap().entries.last().map(|e| e.hash) == Some(node_tip) {
-        return Ok(0);
+        return Ok(confirmed);
     }
 
     // Roll back anything the node no longer has on its best chain.
+    let mut fork = None;
     loop {
         let tip = {
             let idx = index.read().unwrap();
@@ -90,11 +200,17 @@ async fn sync_once(rpc: &Rpc, index: &SharedIndex) -> Result<u64, String> {
         if height <= node_height && node_hash_at(rpc, height).await? == Some(hash) {
             break;
         }
-        index.write().unwrap().entries.pop();
-        eprintln!("reorg: dropped block {height}");
+        let mut idx = index.write().unwrap();
+        idx.entries.pop();
+        idx.heights.remove(&hash);
+        fork = Some(height);
+    }
+    if let Some(fork_height) = fork {
+        eprintln!("reorg: replacing blocks from {fork_height}");
+        send(stream, StreamMessage::Reorg { fork_height });
     }
 
-    let mut added = 0;
+    let mut added = 0u64;
     loop {
         let (next, prev) = {
             let idx = index.read().unwrap();
@@ -111,49 +227,174 @@ async fn sync_once(rpc: &Rpc, index: &SharedIndex) -> Result<u64, String> {
                 return Err("the node's genesis block isn't the expected one".into())
             }
             None => GENESIS_PREV_FILTER_HEADER,
-            Some((prev_hash, _)) if block.header.prev_hash != prev_hash => {
-                // The node reorganized while we were catching up; start again next round.
-                return Ok(added);
-            }
+            // The node reorganized while we were catching up; carry on next round.
+            Some((prev_hash, _)) if block.header.prev_hash != prev_hash => break,
             Some((_, fh)) => fh,
         };
         if !block.merkle_root_matches() {
             return Err(format!("block {next} from the node fails its Merkle root"));
         }
         let filter = block_filter(&block);
-        let entry = Entry {
-            header: block.header.to_bytes(),
+        let fh = filter_header(&filter_hash(&filter), &prev_filter_header);
+        confirmed.extend(block.transactions.iter().map(Transaction::txid));
+        send(
+            stream,
+            StreamMessage::Block {
+                height: next,
+                entry: BlockEntry {
+                    header: block.header.clone(),
+                    filter: filter.clone(),
+                },
+                filter_header: fh,
+            },
+        );
+        let mut idx = index.write().unwrap();
+        idx.heights.insert(hash, next);
+        idx.entries.push(Entry {
+            header: block.header,
             hash,
-            filter_header: filter_header(&filter_hash(&filter), &prev_filter_header),
             filter,
-        };
-        index.write().unwrap().entries.push(entry);
+            filter_header: fh,
+        });
         added += 1;
         if next % 1_000 == 0 {
             eprintln!("indexed block {next} of {node_height}");
         }
     }
-    Ok(added)
+    if added > 0 {
+        eprintln!(
+            "tip is now block {}",
+            index.read().unwrap().entries.len() - 1
+        );
+    }
+    Ok(confirmed)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Batch new mempool transactions and evict ones that left without confirming.
+async fn sync_mempool(
+    rpc: &Rpc,
+    index: &SharedIndex,
+    stream: &Stream,
+    confirmed: &HashSet<Hash32>,
+) -> Result<(), String> {
+    let resp = rpc.call("mempool", json!({})).await?;
+    let listed: HashMap<Hash32, u64> = resp["txs"]
+        .as_array()
+        .ok_or("node mempool has no txs")?
+        .iter()
+        .filter_map(|t| {
+            let txid = hash_from_hex(t["txid"].as_str()?).ok()?;
+            Some((txid, t["fee"].as_u64().unwrap_or(0)))
+        })
+        .collect();
+
+    // Confirmed transactions leave quietly; others leave after two polls missing, so a block
+    // the server hasn't indexed yet doesn't look like an eviction.
+    let mut evicted = Vec::new();
+    {
+        let mut idx = index.write().unwrap();
+        idx.mempool.retain(|txid, _| !confirmed.contains(txid));
+        for (txid, m) in idx.mempool.iter_mut() {
+            m.missing = if listed.contains_key(txid) {
+                0
+            } else {
+                m.missing + 1
+            };
+            if m.missing >= 2 {
+                evicted.push(*txid);
+            }
+        }
+        for txid in &evicted {
+            idx.mempool.remove(txid);
+        }
+        let live: HashSet<Hash32> = idx.mempool.keys().copied().collect();
+        idx.batches
+            .retain(|(_, txids)| txids.iter().any(|t| live.contains(t)));
+    }
+    if !evicted.is_empty() {
+        send(stream, StreamMessage::Evict(evicted));
+    }
+
+    let new: Vec<(Hash32, u64)> = {
+        let idx = index.read().unwrap();
+        listed
+            .iter()
+            .filter(|(t, _)| !idx.mempool.contains_key(*t) && !confirmed.contains(*t))
+            .map(|(t, f)| (*t, *f))
+            .collect()
+    };
+    let mut fetched = Vec::new();
+    for (txid, fee) in new {
+        // A transaction can confirm or leave between the listing and this call; skip it.
+        if let Ok(r) = rpc
+            .call("get_tx", json!({ "txid": hex::encode(txid) }))
+            .await
+        {
+            if let Ok(raw) = hex::decode(r["raw_hex"].as_str().unwrap_or("")) {
+                fetched.push((txid, raw, fee));
+            }
+        }
+    }
+    if fetched.is_empty() {
+        return Ok(());
+    }
+    let batch = {
+        let mut idx = index.write().unwrap();
+        let last = idx.batches.last().map_or(0, |(id, _)| *id);
+        let batch_id = now_ms().max(last + 1);
+        let txids = fetched.iter().map(|(t, _, _)| *t).collect();
+        for (txid, raw, fee) in fetched {
+            idx.mempool.insert(
+                txid,
+                MempoolTx {
+                    raw,
+                    fee,
+                    missing: 0,
+                },
+            );
+        }
+        idx.batches.push((batch_id, txids));
+        idx.fees = idx.estimate_fees();
+        idx.batch(batch_id)
+    };
+    if let Some(b) = batch {
+        send(stream, StreamMessage::Mempool(b));
+    }
+    Ok(())
 }
 
 /// Follow the node forever, polling once a second.
-pub async fn follow(rpc: Rpc, index: SharedIndex) {
+pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream) {
     let mut last_error = String::new();
     loop {
-        match sync_once(&rpc, &index).await {
-            Ok(n) => {
-                if n > 0 {
-                    let idx = index.read().unwrap();
-                    eprintln!("tip is now block {}", idx.entries.len() - 1);
-                }
-                last_error.clear();
+        let result = async {
+            let confirmed = sync_chain(&rpc, &index, &stream).await?;
+            if !confirmed.is_empty() {
+                let fees = {
+                    let mut idx = index.write().unwrap();
+                    idx.mempool.retain(|t, _| !confirmed.contains(t));
+                    idx.fees = idx.estimate_fees();
+                    idx.fees
+                };
+                send(&stream, StreamMessage::Fees(fees));
             }
-            Err(e) => {
-                if e != last_error {
-                    eprintln!("error: {e}");
-                    last_error = e;
-                }
+            sync_mempool(&rpc, &index, &stream, &confirmed).await
+        }
+        .await;
+        match result {
+            Ok(()) => last_error.clear(),
+            Err(e) if e != last_error => {
+                eprintln!("error: {e}");
+                last_error = e;
             }
+            Err(_) => {}
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }

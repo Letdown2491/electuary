@@ -53,7 +53,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build xsl-core and electuary-client for wasm32
-        run: cargo build --locked --target wasm32-unknown-unknown -p xsl-core -p electuary-client
+        run: cargo build --locked --target wasm32-unknown-unknown -p xsl-core -p electuary-protocol -p electuary-client
 
   filter-vectors-python:
     name: Filter vectors (independent Python check)

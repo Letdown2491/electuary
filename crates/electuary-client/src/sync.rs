@@ -1,25 +1,26 @@
-//! Syncing a wallet: headers, filters, cross-server checks, matching and block downloads.
+//! Syncing a wallet: headers and filters, cross-server checks, matching, block downloads and the
+//! mempool, as `docs/protocol-v1.md` sections 7 to 9 describe.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
+use electuary_protocol::{published_bundles, BatchBody, MempoolBatch, Status, PAGE_SIZE};
 use rand_core::RngCore;
-use xsl_core::codec::read_varint;
 use xsl_core::filter::{
-    block_filter, filter_hash, filter_header, filter_matches_any, GENESIS_PREV_FILTER_HEADER,
+    block_filter, filter_hash, filter_header, filter_matches_any, mempool_filter_key, BUNDLE_SIZE,
+    GENESIS_PREV_FILTER_HEADER,
 };
 use xsl_core::keys::MasterSeed;
 use xsl_core::params::{MAX_FUTURE_BLOCK_TIME, MEDIAN_TIME_SPAN};
+use xsl_core::pow::{next_target_bits, LWMA_WINDOW};
 use xsl_core::types::{Block, BlockHeader, Transaction};
 use xsl_core::Hash32;
 
-use crate::server::{Server, ServerInfo};
+use crate::server::{self, Server};
 use crate::state::{KeyEntry, WalletState, WalletTx};
 use crate::Error;
 
 /// How far back each sync re-checks the chain for reorgs.
 pub const REORG_WINDOW: u64 = 100;
-/// Headers or filters per request.
-const BATCH: u64 = 2_000;
 
 /// Settings for one sync.
 pub struct SyncOptions {
@@ -35,14 +36,14 @@ pub struct SyncOptions {
 pub enum Progress {
     /// Comparing servers.
     Servers,
-    /// Downloading headers up to a height.
+    /// Downloading headers and filters up to a height.
     Headers { done: u64, total: u64 },
-    /// Downloading filters up to a height.
-    Filters { done: u64, total: u64 },
     /// Deriving keys (slow on phones).
     Keys { done: u32, total: u32 },
     /// Downloading blocks: real matches plus decoys.
     Blocks { done: usize, total: usize },
+    /// Checking unconfirmed transactions.
+    Mempool,
 }
 
 /// What a sync did.
@@ -58,8 +59,16 @@ pub struct SyncReport {
     pub decoy_blocks: usize,
     /// Transactions found that the wallet didn't know.
     pub new_txs: usize,
+    /// Unconfirmed transactions involving the wallet.
+    pub unconfirmed_txs: usize,
     /// Problems worth showing that didn't stop the sync.
     pub warnings: Vec<String>,
+}
+
+/// A server that passed the identity check, with its status.
+struct Live<'a, S> {
+    server: &'a S,
+    status: Status,
 }
 
 /// Derive keys until the wallet has `count` of them.
@@ -88,75 +97,68 @@ fn median(values: &[u64]) -> u64 {
     v[v.len() / 2]
 }
 
-/// Check one server's identity and return its tip.
-async fn check_server<S: Server>(server: &S, state: &WalletState) -> Result<ServerInfo, Error> {
-    let info = server.info().await?;
-    let network = state.network()?;
-    if info.network != network.name() {
-        return Err(Error::new(format!(
-            "{} serves {}, not {}",
-            server.label(),
-            info.network,
-            network.name()
-        )));
-    }
-    if info.genesis_hash != network.genesis_hash() {
-        return Err(Error::new(format!(
-            "{} has the wrong genesis block",
-            server.label()
-        )));
-    }
-    Ok(info)
-}
-
-/// Download and check headers from `primary`, handling reorgs. Returns the blocks dropped.
-async fn sync_headers<S: Server>(
-    state: &mut WalletState,
+/// Headers and filters for heights `start..=tip` from `primary`: whole bundles where they're
+/// published and start on a bundle boundary, pages everywhere else.
+async fn fetch_chain<S: Server>(
     primary: &S,
+    start: u64,
     tip: u64,
-    now: u64,
     progress: &mut impl FnMut(Progress),
-) -> Result<u64, Error> {
-    let ours = state.block_hashes.len() as u64;
-    let start = ours.saturating_sub(REORG_WINDOW);
-    if tip + 1 < start {
-        return Ok(0);
-    }
-    let mut headers: Vec<BlockHeader> = Vec::new();
+) -> Result<Vec<(BlockHeader, Vec<u8>)>, Error> {
+    let bundles = published_bundles(tip);
+    let mut out: Vec<(BlockHeader, Vec<u8>)> = Vec::new();
     let mut next = start;
     while next <= tip {
         progress(Progress::Headers {
             done: next,
             total: tip,
         });
-        let raw = primary.headers(next, BATCH.min(tip + 1 - next)).await?;
-        if raw.is_empty() || raw.len() % BlockHeader::LEN != 0 {
-            return Err(Error::new(format!(
-                "{} sent a bad header batch",
-                primary.label()
-            )));
+        if next.is_multiple_of(BUNDLE_SIZE) && next / BUNDLE_SIZE < bundles {
+            let i = next / BUNDLE_SIZE;
+            let headers = server::header_bundle(primary, i).await?;
+            let filters = server::filter_bundle(primary, i).await?;
+            out.extend(headers.into_iter().zip(filters));
+        } else {
+            let p = next / PAGE_SIZE;
+            let page = server::page(primary, p).await?;
+            let skip = (next - p * PAGE_SIZE) as usize;
+            if page.entries.len() <= skip {
+                return Err(Error::new(format!(
+                    "{} sent page {p} without block {next}",
+                    primary.label()
+                )));
+            }
+            out.extend(
+                page.entries
+                    .into_iter()
+                    .skip(skip)
+                    .map(|e| (e.header, e.filter)),
+            );
         }
-        for chunk in raw.chunks(BlockHeader::LEN) {
-            headers.push(BlockHeader::from_bytes(chunk).map_err(Error::new)?);
-        }
-        next = start + headers.len() as u64;
+        next = start + out.len() as u64;
     }
-    headers.truncate((tip + 1 - start) as usize);
+    out.truncate((tip + 1 - start) as usize);
+    Ok(out)
+}
 
-    // Link and sanity-check the headers.
-    let genesis = state.network()?.genesis_hash();
-    let mut prev = if start == 0 {
-        None
-    } else {
-        Some(state.block_hashes[start as usize - 1])
-    };
+/// Check that `headers` (from height `start`) link to `prev` and to each other, and follow
+/// Scruple's timestamp and difficulty rules.
+fn check_headers(
+    state: &WalletState,
+    primary: &str,
+    start: u64,
+    headers: &[BlockHeader],
+    now: u64,
+) -> Result<Vec<Hash32>, Error> {
+    let network = state.network()?;
+    let mut prev = start.checked_sub(1).map(|h| state.block_hashes[h as usize]);
     let mut hashes = Vec::with_capacity(headers.len());
     for (i, h) in headers.iter().enumerate() {
         let height = start + i as u64;
         let hash = h.block_hash();
         match prev {
-            None if hash != genesis => {
-                return Err(Error::new("server's chain has the wrong genesis"))
+            None if hash != network.genesis_hash() => {
+                return Err(Error::new("the server's chain has the wrong genesis"))
             }
             Some(p) if h.prev_hash != p => {
                 return Err(Error::new(if i == 0 {
@@ -164,10 +166,7 @@ async fn sync_headers<S: Server>(
                         "the chain changed more than {REORG_WINDOW} blocks deep; restore the wallet again to rescan"
                     )
                 } else {
-                    format!(
-                        "{} sent headers that don't link at {height}",
-                        primary.label()
-                    )
+                    format!("{primary} sent headers that don't link at {height}")
                 }))
             }
             _ => {}
@@ -188,57 +187,59 @@ async fn sync_headers<S: Server>(
                 "block {height} is timestamped too far in the future"
             )));
         }
+        // Difficulty needs the previous 61 headers, or all of them near genesis. Later syncs
+        // fetch from 100 blocks back, so blocks near the start were checked by an earlier one.
+        if height > 0 && (start == 0 || i > LWMA_WINDOW) {
+            let recent = &headers[i.saturating_sub(LWMA_WINDOW + 1)..i];
+            if h.target_bits != next_target_bits(network, recent) {
+                return Err(Error::new(format!(
+                    "block {height} has the wrong difficulty; {primary} may be serving a fake chain"
+                )));
+            }
+        }
         hashes.push(hash);
         prev = Some(hash);
     }
+    Ok(hashes)
+}
+
+/// Download and check headers and filters from `primary`, handling reorgs. Returns the blocks
+/// dropped and the height up to which the wallet's chain is unchanged.
+async fn sync_chain<S: Server>(
+    state: &mut WalletState,
+    primary: &S,
+    tip: u64,
+    now: u64,
+    progress: &mut impl FnMut(Progress),
+) -> Result<(u64, usize), Error> {
+    // Older states could hold filters for fewer blocks than headers; resync those blocks.
+    if state.filters.len() < state.block_hashes.len() {
+        state.rewind_to(state.filters.len() as u64);
+    }
+    let ours = state.block_hashes.len() as u64;
+    let start = ours.saturating_sub(REORG_WINDOW);
+    if tip + 1 < start {
+        return Ok((0, ours as usize));
+    }
+    let fetched = fetch_chain(primary, start, tip, progress).await?;
+    let headers: Vec<BlockHeader> = fetched.iter().map(|(h, _)| h.clone()).collect();
+    let hashes = check_headers(state, &primary.label(), start, &headers, now)?;
 
     // Find where our chain and the server's part ways.
     let fork = (0..hashes.len())
         .find(|&i| state.block_hashes.get(start as usize + i) != Some(&hashes[i]))
         .map(|i| start + i as u64);
-    let mut dropped = 0;
-    if let Some(fork) = fork {
-        dropped = ours.saturating_sub(fork);
-        state.rewind_to(fork);
-        state
-            .block_hashes
-            .extend_from_slice(&hashes[(fork - start) as usize..]);
-    }
-    Ok(dropped)
-}
-
-/// Download filters up to the synced tip from `primary`.
-async fn sync_filters<S: Server>(
-    state: &mut WalletState,
-    primary: &S,
-    progress: &mut impl FnMut(Progress),
-) -> Result<(), Error> {
-    let tip = state.block_hashes.len() as u64;
-    while (state.filters.len() as u64) < tip {
-        let from = state.filters.len() as u64;
-        progress(Progress::Filters {
-            done: from,
-            total: tip,
-        });
-        let raw = primary.filters(from, BATCH.min(tip - from)).await?;
-        let mut pos = 0;
-        let before = state.filters.len();
-        while pos < raw.len() && (state.filters.len() as u64) < tip {
-            let (len, used) = read_varint(&raw[pos..])
-                .map_err(|e| Error::new(format!("bad filter batch: {e}")))?;
-            pos += used;
-            let end = pos
-                .checked_add(len as usize)
-                .filter(|&e| e <= raw.len())
-                .ok_or_else(|| Error::new("truncated filter batch"))?;
-            state.filters.push(raw[pos..end].to_vec());
-            pos = end;
-        }
-        if state.filters.len() == before {
-            return Err(Error::new(format!("{} sent no filters", primary.label())));
-        }
-    }
-    Ok(())
+    let Some(fork) = fork else {
+        return Ok((0, ours as usize));
+    };
+    let dropped = ours.saturating_sub(fork);
+    state.rewind_to(fork);
+    let from = (fork - start) as usize;
+    state.block_hashes.extend_from_slice(&hashes[from..]);
+    state
+        .filters
+        .extend(fetched.into_iter().skip(from).map(|(_, f)| f));
+    Ok((dropped, fork as usize))
 }
 
 /// Filter header at every height, recomputed from the downloaded filters.
@@ -254,42 +255,133 @@ fn filter_headers(state: &WalletState) -> Vec<Hash32> {
         .collect()
 }
 
-/// Compare every server's chain and filter header with ours at the highest height both have.
-async fn compare_servers<S: Server>(
-    state: &WalletState,
-    servers: &[(&S, ServerInfo)],
-    report: &mut SyncReport,
-) -> Result<(), Error> {
-    let headers = filter_headers(state);
-    let Some(our_tip) = state.tip_height() else {
-        return Ok(());
-    };
-    let mut disagreements = Vec::new();
-    for (server, info) in servers {
-        let h = info.height.min(our_tip);
-        let (block_hash, fheader) = match server.filter_header(h).await {
-            Ok(v) => v,
-            Err(e) => {
-                report.warnings.push(format!("{}: {e}", server.label()));
-                continue;
-            }
-        };
-        if block_hash != state.block_hashes[h as usize] {
-            report.warnings.push(format!(
-                "{} is on a different chain at block {h}; it may be mid-reorg",
-                server.label()
-            ));
-        } else if fheader != headers[h as usize] {
-            disagreements.push(server.label());
+/// Download the block with `hash` from the first server that sends a valid one: right hash,
+/// matching Merkle root.
+async fn download_verified<S: Server>(
+    servers: &[&S],
+    hash: &Hash32,
+    height: u64,
+) -> Result<Block, Error> {
+    let mut errors = Vec::new();
+    for s in servers {
+        match server::block(*s, hash).await {
+            Ok(raw) => match Block::from_bytes(&raw) {
+                Ok(b) if b.header.block_hash() == *hash && b.merkle_root_matches() => return Ok(b),
+                _ => errors.push(format!("{} sent a bad block {height}", s.label())),
+            },
+            Err(e) => errors.push(e.to_string()),
         }
     }
-    if !disagreements.is_empty() {
-        return Err(Error::new(format!(
-            "filters from {} don't match the ones this wallet checked; one of your servers is lying or broken, so the sync stopped",
-            disagreements.join(", ")
-        )));
+    Err(Error::new(format!(
+        "couldn't download block {height}: {}",
+        errors.join("; ")
+    )))
+}
+
+/// A server's filter header disagrees with ours at `height`. Find the first block where they
+/// part, download it, and work out who is right. Returns `Ok(())` when the other server is wrong.
+async fn settle_disagreement<S: Server>(
+    state: &WalletState,
+    ours: &[Hash32],
+    primary: &S,
+    other: &S,
+    mut height: u64,
+) -> Result<(), Error> {
+    // Invariant: the headers differ at `height`. Bisect for the first height where they do.
+    let mut low = 0u64;
+    while low < height {
+        let mid = low + (height - low) / 2;
+        let (hash, theirs) = server::filter_header(other, mid).await?;
+        if hash != state.block_hashes[mid as usize] {
+            return Err(Error::new(format!(
+                "{} changed chains while being checked",
+                other.label()
+            )));
+        }
+        if theirs == ours[mid as usize] {
+            low = mid + 1;
+        } else {
+            height = mid;
+        }
     }
-    Ok(())
+    let h = height as usize;
+    let block = download_verified(&[other, primary], &state.block_hashes[h], height).await?;
+    let prev = if h == 0 {
+        GENESIS_PREV_FILTER_HEADER
+    } else {
+        ours[h - 1]
+    };
+    if filter_header(&filter_hash(&block_filter(&block)), &prev) == ours[h] {
+        Ok(())
+    } else {
+        Err(Error::new(format!(
+            "{}'s filter for block {height} doesn't match the block; it's lying or broken, so the sync stopped",
+            primary.label()
+        )))
+    }
+}
+
+/// Compare every other server's filter headers with ours: at the highest height both have, and
+/// at every checkpoint. A server found to be wrong is dropped with a warning; if our primary is
+/// the one that's wrong, the sync stops.
+async fn compare_servers<'a, S: Server>(
+    state: &WalletState,
+    primary: &S,
+    servers: Vec<Live<'a, S>>,
+    report: &mut SyncReport,
+) -> Result<Vec<Live<'a, S>>, Error> {
+    let Some(our_tip) = state.tip_height() else {
+        return Ok(servers);
+    };
+    let ours = filter_headers(state);
+    let mut kept = Vec::new();
+    for live in servers {
+        let s = live.server;
+        if std::ptr::eq(s, primary) {
+            kept.push(live);
+            continue;
+        }
+        let h = live.status.tip.height.min(our_tip);
+        let mut first_bad = None;
+        match server::filter_header(s, h).await {
+            Ok((hash, _)) if hash != state.block_hashes[h as usize] => {
+                report.warnings.push(format!(
+                    "{} is on a different chain at block {h}; it may be mid-reorg",
+                    s.label()
+                ));
+                continue;
+            }
+            Ok((_, fh)) if fh != ours[h as usize] => first_bad = Some(h),
+            Ok(_) => {}
+            Err(e) => {
+                report.warnings.push(e.to_string());
+                continue;
+            }
+        }
+        match server::checkpoints(s).await {
+            Ok(cps) => {
+                for (n, cp) in cps.iter().enumerate() {
+                    let at = (n as u64 + 1) * BUNDLE_SIZE - 1;
+                    if at <= h && *cp != ours[at as usize] {
+                        first_bad = Some(first_bad.map_or(at, |b: u64| b.min(at)));
+                        break;
+                    }
+                }
+            }
+            Err(e) => report.warnings.push(e.to_string()),
+        }
+        match first_bad {
+            None => kept.push(live),
+            Some(at) => {
+                settle_disagreement(state, &ours, primary, s, at).await?;
+                report.warnings.push(format!(
+                    "{} serves filters that don't match the blocks; it's lying or broken, so this wallet stopped using it",
+                    s.label()
+                ));
+            }
+        }
+    }
+    Ok(kept)
 }
 
 /// Heights in `range` whose filter matches any of `keys`.
@@ -313,37 +405,29 @@ fn matching_heights(
     Ok(out)
 }
 
+/// Pick one of `servers` at random.
+fn pick<'a, S>(servers: &[&'a S], rng: &mut impl RngCore) -> &'a S {
+    servers[rng.next_u32() as usize % servers.len()]
+}
+
 /// Download a block from a random server and check it against our header and filter.
 async fn fetch_block<S: Server>(
     state: &WalletState,
-    servers: &[(&S, ServerInfo)],
+    servers: &[Live<'_, S>],
     height: u64,
     rng: &mut impl RngCore,
 ) -> Result<Block, Error> {
     let candidates: Vec<&S> = servers
         .iter()
-        .filter(|(_, i)| i.height >= height)
-        .map(|(s, _)| *s)
+        .filter(|l| l.status.tip.height >= height)
+        .map(|l| l.server)
         .collect();
     if candidates.is_empty() {
         return Err(Error::new(format!("no server has block {height}")));
     }
-    let server = candidates[rng.next_u32() as usize % candidates.len()];
-    let raw = server.block(height).await?;
-    let block = Block::from_bytes(&raw).map_err(Error::new)?;
+    let server = pick(&candidates, rng);
     let h = height as usize;
-    if block.header.block_hash() != state.block_hashes[h] {
-        return Err(Error::new(format!(
-            "{} sent the wrong block for height {height}",
-            server.label()
-        )));
-    }
-    if !block.merkle_root_matches() {
-        return Err(Error::new(format!(
-            "{} sent block {height} with transactions that don't match its header",
-            server.label()
-        )));
-    }
+    let block = download_verified(&[server], &state.block_hashes[h], height).await?;
     if block_filter(&block) != state.filters[h] {
         return Err(Error::new(format!(
             "the filter for block {height} doesn't match the block; a server is lying"
@@ -352,19 +436,22 @@ async fn fetch_block<S: Server>(
     Ok(block)
 }
 
+/// Whether `tx` pays or spends from any of `ours`.
+fn involves(tx: &Transaction, ours: &HashSet<Hash32>) -> bool {
+    tx.outputs.iter().any(|o| ours.contains(&o.addr_hash))
+        || tx.auth.iter().any(|a| ours.contains(&a.addr_hash()))
+}
+
 /// Keep the transactions in `block` that pay or spend from the wallet. Returns how many were new.
 fn take_wallet_txs(state: &mut WalletState, height: u64, block: &Block) -> usize {
-    let ours: std::collections::HashSet<Hash32> =
-        state.keys.iter().map(KeyEntry::addr_hash).collect();
+    let ours: HashSet<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
     let mut added = 0;
     for (i, tx) in block.transactions.iter().enumerate() {
-        let relevant = tx.outputs.iter().any(|o| ours.contains(&o.addr_hash))
-            || tx.auth.iter().any(|a| ours.contains(&a.addr_hash()));
         let known = state
             .txs
             .iter()
             .any(|t| t.height == height && t.tx_index == i as u32);
-        if relevant && !known {
+        if involves(tx, &ours) && !known {
             state.txs.push(WalletTx {
                 height,
                 tx_index: i as u32,
@@ -375,6 +462,75 @@ fn take_wallet_txs(state: &mut WalletState, height: u64, block: &Block) -> usize
     }
     state.txs.sort_by_key(|t| (t.height, t.tx_index));
     added
+}
+
+/// Find the wallet's unconfirmed transactions in `primary`'s mempool. Batches sent as filters
+/// are downloaded only when they match, from a random server, along with decoy batches.
+async fn scan_mempool<S: Server>(
+    state: &WalletState,
+    primary: &S,
+    servers: &[Live<'_, S>],
+    decoys_per_match: u32,
+    rng: &mut impl RngCore,
+) -> Result<Vec<Vec<u8>>, Error> {
+    let ours: HashSet<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
+    let keys: Vec<Hash32> = ours.iter().copied().collect();
+    let batches = server::mempool(primary).await?;
+    let mut found = Vec::new();
+    let mut fetch: Vec<(u64, bool)> = Vec::new();
+    let mut filtered = Vec::new();
+    for b in &batches {
+        match &b.body {
+            BatchBody::Full(txs) => found.extend(txs.iter().cloned()),
+            BatchBody::Filter { filter, .. } => {
+                filtered.push(b.batch_id);
+                let key = mempool_filter_key(b.batch_id);
+                if filter_matches_any(&key, filter, &keys).map_err(|e| {
+                    Error::new(format!(
+                        "{} sent a bad mempool filter: {e}",
+                        primary.label()
+                    ))
+                })? {
+                    fetch.push((b.batch_id, true));
+                }
+            }
+        }
+    }
+    let real = fetch.len();
+    for _ in 0..real * decoys_per_match as usize {
+        let id = filtered[rng.next_u32() as usize % filtered.len()];
+        if !fetch.iter().any(|(f, _)| *f == id) {
+            fetch.push((id, false));
+        }
+    }
+    for i in (1..fetch.len()).rev() {
+        fetch.swap(i, rng.next_u32() as usize % (i + 1));
+    }
+    let all: Vec<&S> = servers.iter().map(|l| l.server).collect();
+    for (id, is_real) in fetch {
+        // Batches can confirm between the listing and the download; that's not an error.
+        if let Ok(txs) = server::mempool_batch(pick(&all, rng), id).await {
+            if is_real {
+                found.extend(txs);
+            }
+        }
+    }
+    let confirmed: HashSet<Hash32> = state
+        .txs
+        .iter()
+        .filter_map(|t| Transaction::from_bytes(&t.raw).ok())
+        .map(|t| t.txid())
+        .collect();
+    let mut seen = HashSet::new();
+    Ok(found
+        .into_iter()
+        .filter(|raw| match Transaction::from_bytes(raw) {
+            Ok(tx) => {
+                involves(&tx, &ours) && !confirmed.contains(&tx.txid()) && seen.insert(tx.txid())
+            }
+            Err(_) => false,
+        })
+        .collect())
 }
 
 /// Bring the wallet up to date with the servers.
@@ -390,17 +546,22 @@ pub async fn sync<S: Server>(
 ) -> Result<SyncReport, Error> {
     let mut report = SyncReport::default();
     progress(Progress::Servers);
-    let mut live: Vec<(&S, ServerInfo)> = Vec::new();
+    let genesis = state.network()?.genesis_hash();
+    let mut live: Vec<Live<'_, S>> = Vec::new();
     for s in servers {
-        match check_server(s, state).await {
-            Ok(info) => live.push((s, info)),
-            Err(e) => report.warnings.push(format!("{}: {e}", s.label())),
+        match server::status(s).await {
+            Ok(status) if status.genesis_hash != genesis => report
+                .warnings
+                .push(format!("{} serves a different network", s.label())),
+            Ok(status) => live.push(Live { server: s, status }),
+            Err(e) => report.warnings.push(e.to_string()),
         }
     }
-    let (primary, primary_info) = live
+    // The highest server is the primary; on a tie, the last one listed.
+    let (primary, primary_status) = live
         .iter()
-        .max_by_key(|(_, i)| i.height)
-        .map(|(s, i)| (*s, i.clone()))
+        .max_by_key(|l| l.status.tip.height)
+        .map(|l| (l.server, l.status.clone()))
         .ok_or_else(|| {
             Error::new(format!(
                 "no server could be reached: {}",
@@ -413,35 +574,33 @@ pub async fn sync<S: Server>(
         );
     }
 
-    // Headers and filters. A reorg truncates the filters, so count them after the headers.
-    report.reorged_blocks =
-        sync_headers(state, primary, primary_info.height, opts.now, &mut progress).await?;
-    let old_filters = state.filters.len();
-    sync_filters(state, primary, &mut progress).await?;
-    if state.tip_height() == Some(primary_info.height)
-        && filter_headers(state).last() != Some(&primary_info.filter_header)
+    let tip = primary_status.tip.height;
+    let (dropped, unchanged) = sync_chain(state, primary, tip, opts.now, &mut progress).await?;
+    report.reorged_blocks = dropped;
+    if state.block_hashes.last() != Some(&primary_status.tip.block_hash)
+        || filter_headers(state).last() != Some(&primary_status.tip.filter_header)
     {
         return Err(Error::new(format!(
-            "{}'s filters don't match its own filter header",
+            "{}'s headers or filters don't match its own status",
             primary.label()
         )));
     }
-    compare_servers(state, &live, &mut report).await?;
+    let live = compare_servers(state, primary, live, &mut report).await?;
 
     // Match filters, download blocks, and widen the address window until it stops growing.
     let tip = state.filters.len();
     let mut scanned_keys = state.keys.len();
-    let mut scanned_height = old_filters.min(tip);
+    let mut scanned_height = unchanged.min(tip);
     loop {
         let required = state.required_key_count();
         derive_keys(state, seed, required, &mut progress);
-        let old_keys: Vec<Hash32> = state.keys[scanned_keys..]
+        let new_keys: Vec<Hash32> = state.keys[scanned_keys..]
             .iter()
             .map(KeyEntry::addr_hash)
             .collect();
         let all_keys: Vec<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
         let mut matches: BTreeSet<u64> = BTreeSet::new();
-        matches.extend(matching_heights(state, 0..scanned_height, &old_keys)?);
+        matches.extend(matching_heights(state, 0..scanned_height, &new_keys)?);
         matches.extend(matching_heights(state, scanned_height..tip, &all_keys)?);
         scanned_keys = state.keys.len();
         scanned_height = tip;
@@ -481,10 +640,8 @@ pub async fn sync<S: Server>(
         .iter()
         .filter_map(|t| Transaction::from_bytes(&t.raw).ok())
         .collect();
-    let confirmed_ids: std::collections::HashSet<Hash32> =
-        confirmed.iter().map(Transaction::txid).collect();
-    let spent: std::collections::HashSet<_> =
-        confirmed.iter().flat_map(|t| t.inputs.clone()).collect();
+    let confirmed_ids: HashSet<Hash32> = confirmed.iter().map(Transaction::txid).collect();
+    let spent: HashSet<_> = confirmed.iter().flat_map(|t| t.inputs.clone()).collect();
     state.pending.retain(|p| {
         let Ok(tx) = Transaction::from_bytes(&p.raw) else {
             return false;
@@ -501,6 +658,71 @@ pub async fn sync<S: Server>(
         }
         true
     });
+
+    // Unconfirmed transactions. A failure here only costs the unconfirmed view.
+    progress(Progress::Mempool);
+    match scan_mempool(state, primary, &live, opts.decoys_per_match, rng).await {
+        Ok(txs) => {
+            let pending: HashSet<Hash32> = state
+                .pending
+                .iter()
+                .filter_map(|p| Transaction::from_bytes(&p.raw).ok())
+                .map(|t| t.txid())
+                .collect();
+            state.unconfirmed = txs
+                .into_iter()
+                .filter(|raw| {
+                    Transaction::from_bytes(raw).is_ok_and(|t| !pending.contains(&t.txid()))
+                })
+                .collect();
+            report.unconfirmed_txs = state.unconfirmed.len();
+        }
+        Err(e) => report
+            .warnings
+            .push(format!("couldn't check unconfirmed transactions: {e}")),
+    }
     report.tip_height = state.tip_height().unwrap_or(0);
     Ok(report)
+}
+
+/// What a mempool batch from the live stream means for the wallet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BatchMatch {
+    /// Nothing for this wallet.
+    Nothing,
+    /// The batch was sent in full; these transactions involve the wallet.
+    Found(Vec<Vec<u8>>),
+    /// The batch was sent as a filter that matches; sync (after a random delay) to fetch it
+    /// along with decoys.
+    Fetch,
+}
+
+/// Match a live mempool batch against the wallet's addresses, without any request.
+pub fn match_batch(state: &WalletState, batch: &MempoolBatch) -> Result<BatchMatch, Error> {
+    let ours: HashSet<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
+    match &batch.body {
+        BatchBody::Full(txs) => {
+            let found: Vec<Vec<u8>> = txs
+                .iter()
+                .filter(|raw| Transaction::from_bytes(raw).is_ok_and(|t| involves(&t, &ours)))
+                .cloned()
+                .collect();
+            Ok(if found.is_empty() {
+                BatchMatch::Nothing
+            } else {
+                BatchMatch::Found(found)
+            })
+        }
+        BatchBody::Filter { filter, .. } => {
+            let keys: Vec<Hash32> = ours.into_iter().collect();
+            let key = mempool_filter_key(batch.batch_id);
+            let matched = filter_matches_any(&key, filter, &keys)
+                .map_err(|e| Error::new(format!("bad mempool filter: {e}")))?;
+            Ok(if matched {
+                BatchMatch::Fetch
+            } else {
+                BatchMatch::Nothing
+            })
+        }
+    }
 }

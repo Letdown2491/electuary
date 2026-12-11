@@ -18,12 +18,13 @@ Electrum-style servers keep an index of every address and answer questions about
 | Crate | What it is |
 | --- | --- |
 | `crates/xsl-core` | Scruple's data formats, hashing and signing, with no native dependencies, so it builds for Android, iOS and WASM. Checked byte for byte against the real `scruple` crate. |
+| `crates/electuary-protocol` | The message formats of the light wallet protocol, shared by the server and wallets. |
 | `crates/electuary-client` | The light-wallet library: header sync, filter matching, block download, server comparison and transaction building. |
 | `crates/electuary-server` | The `electuary` server, which runs alongside a Scruple node. |
 | `crates/electuary-wallet` | `electuary-wallet`, a command-line light wallet built on `electuary-client`. |
 | `tools/scruple-compat` | Tests `xsl-core` against the `scruple` crate and generates the filter test vectors. |
 
-Specifications live in `docs/`. The compact block filter format is in [`docs/filters-v1.md`](./docs/filters-v1.md), with test vectors in `docs/vectors/`. The server's current HTTP API is in [`docs/light-api-v0.md`](./docs/light-api-v0.md); the full protocol spec comes next.
+Specifications live in `docs/`. The compact block filter format is in [`docs/filters-v1.md`](./docs/filters-v1.md), with test vectors in `docs/vectors/`. The protocol between servers and wallets is in [`docs/protocol-v1.md`](./docs/protocol-v1.md).
 
 ## Trying it out
 
@@ -33,7 +34,7 @@ Build both programs with a recent stable Rust and a C compiler:
 cargo build --release -p electuary-server -p electuary-wallet
 ```
 
-Run the server next to a Scruple node. It reads the chain over the node's RPC, keeps filters in memory, and serves wallets on port 8750:
+Run the server next to a Scruple node. It reads the chain and mempool over the node's RPC, keeps filters in memory, and serves wallets on port 8750:
 
 ```bash
 target/release/electuary --network mainnet --rpc 127.0.0.1:18332 --rpc-cookie /path/to/node/data/.cookie
@@ -47,7 +48,10 @@ target/release/electuary-wallet balance
 target/release/electuary-wallet history
 target/release/electuary-wallet receive
 target/release/electuary-wallet send <address> 1.5
+target/release/electuary-wallet watch
 ```
+
+`watch` stays connected to the server's live stream and prints your balance whenever it changes, including payments that haven't confirmed yet.
 
 The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. Give `--server` more than once to compare servers run by different people; with one server, the wallet can't tell whether it lies.
 
@@ -55,11 +59,11 @@ The server listens on localhost only. To reach it from another machine, put a TL
 
 ### What this version leaves out
 
-- **Live updates.** Wallets sync when you run a command; the push stream comes with the protocol spec.
-- **Unconfirmed incoming payments.** They show up once they're in a block. Your own sends show as pending straight away.
-- **The LWMA difficulty check.** Wallets check that headers link, start at the right genesis block and have sane timestamps, and compare servers, but don't yet recompute each header's difficulty.
+- **Double-spend proofs on the stream.** The node doesn't hand them out over RPC yet, so the server can't pass them on. Fee bumps reach the stream only when they're submitted through the same server.
+- **Choosing between chains by work.** Wallets check every header's difficulty, but follow the server with the highest tip rather than adding up each chain's work.
+- **Rate limits.** The server doesn't yet cap connections or requests, so keep it behind a proxy that does.
 - **Persistence on the server.** It reads the whole chain from the node each time it starts.
-- **Multisig vaults and fee bumps.** Only single-key addresses can be spent.
+- **Multisig vaults and fee bumps in the wallet.** Only single-key addresses can be spent.
 - **Wallet birthdays.** Restores scan from the genesis block, which is quick while the chain is young.
 
 ## Testing

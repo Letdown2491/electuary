@@ -1,39 +1,55 @@
-//! The HTTP API wallets use. Provisional (`/v0`) until the light protocol spec is written; see
-//! `docs/light-api-v0.md`.
+//! The HTTPS requests and live stream of protocol v1 (`docs/protocol-v1.md`).
+
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
-use serde::Deserialize;
+use axum::Router;
+use electuary_protocol::{
+    encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool, encode_tx_list,
+    published_bundles, BlockEntry, Page, Status, StreamMessage, Tip, MAX_SUBMISSION, PAGE_SIZE,
+};
 use serde_json::json;
-use xsl_core::codec::write_varint;
-use xsl_core::params::MAX_TX_SIZE;
-use xsl_core::types::Block;
+use tokio::sync::broadcast::error::RecvError;
+use xsl_core::filter::{BUNDLE_SIZE, FINALITY_DEPTH};
+use xsl_core::types::{Block, Transaction};
+use xsl_core::Hash32;
 
-use crate::index::SharedIndex;
+use crate::index::{Index, SharedIndex, Stream};
 use crate::rpc::Rpc;
 
-/// Most headers or filters one request returns.
-pub const MAX_RANGE: u64 = 2_000;
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+const NO_CACHE: &str = "no-cache";
+/// How often the server pings stream connections, and how long it waits for an answer.
+const PING_EVERY: Duration = Duration::from_secs(30);
+const PING_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Clone)]
 pub struct AppState {
     pub index: SharedIndex,
     pub rpc: Rpc,
+    pub stream: Stream,
 }
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/v0/info", get(info))
-        .route("/v0/headers", get(headers))
-        .route("/v0/filters", get(filters))
-        .route("/v0/filter-header/{height}", get(filter_header))
-        .route("/v0/block/{height}", get(block))
-        .route("/v0/tx", post(submit_tx))
-        .layer(DefaultBodyLimit::max(MAX_TX_SIZE))
+        .route("/v1/status", get(status))
+        .route("/v1/headers/{i}", get(header_bundle))
+        .route("/v1/filters/{i}", get(filter_bundle))
+        .route("/v1/page/{p}", get(page))
+        .route("/v1/checkpoints", get(checkpoints))
+        .route("/v1/filter-header/{height}", get(filter_header))
+        .route("/v1/block/{hash}", get(block))
+        .route("/v1/mempool", get(mempool))
+        .route("/v1/mempool/{batch_id}", get(mempool_batch))
+        .route("/v1/tx", post(submit_tx))
+        .route("/v1/bump", post(submit_bump))
+        .route("/v1/stream", get(stream))
+        .layer(DefaultBodyLimit::max(MAX_SUBMISSION))
         .layer(axum::middleware::map_response(cors))
         .with_state(state)
 }
@@ -47,64 +63,130 @@ async fn cors(mut resp: Response) -> Response {
     resp
 }
 
-fn error(status: StatusCode, msg: impl Into<String>) -> Response {
-    (status, Json(json!({ "error": msg.into() }))).into_response()
+fn text(status: StatusCode, msg: impl Into<String>) -> Response {
+    (
+        status,
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        msg.into(),
+    )
+        .into_response()
 }
 
-fn binary(bytes: Vec<u8>) -> Response {
-    ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+fn not_found() -> Response {
+    text(StatusCode::NOT_FOUND, "not found")
 }
 
-async fn info(State(s): State<AppState>) -> Response {
-    let idx = s.index.read().unwrap();
-    let Some(tip) = idx.entries.last() else {
-        return error(StatusCode::SERVICE_UNAVAILABLE, "still starting up");
-    };
-    Json(json!({
-        "network": idx.network.name(),
-        "genesis_hash": hex::encode(idx.network.genesis_hash()),
-        "height": idx.entries.len() - 1,
-        "tip_hash": hex::encode(tip.hash),
-        "filter_header": hex::encode(tip.filter_header),
-    }))
-    .into_response()
+fn binary(bytes: Vec<u8>, cache: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "application/octet-stream"),
+            (header::CACHE_CONTROL, cache),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
-#[derive(Deserialize)]
-struct Range {
-    from: u64,
-    count: Option<u64>,
+fn current_status(idx: &Index) -> Option<Status> {
+    let tip = idx.entries.last()?;
+    Some(Status {
+        genesis_hash: idx.network.genesis_hash(),
+        tip: Tip {
+            height: idx.entries.len() as u64 - 1,
+            block_hash: tip.hash,
+            filter_header: tip.filter_header,
+        },
+        fees: idx.fees,
+    })
 }
 
-/// Clamp a requested range to what exists. `None` if it starts past the tip.
-fn clamp(range: &Range, len: usize) -> Option<std::ops::Range<usize>> {
-    let start = usize::try_from(range.from).ok()?;
-    if start >= len {
+async fn status(State(s): State<AppState>) -> Response {
+    match current_status(&s.index.read().unwrap()) {
+        Some(st) => binary(st.to_bytes(), NO_CACHE),
+        None => text(StatusCode::SERVICE_UNAVAILABLE, "still starting up"),
+    }
+}
+
+/// The heights of bundle `i`, if it's published.
+fn bundle_range(idx: &Index, i: u64) -> Option<std::ops::Range<usize>> {
+    if i >= published_bundles(idx.tip()?) {
         return None;
     }
-    let count = range.count.unwrap_or(MAX_RANGE).clamp(1, MAX_RANGE) as usize;
-    Some(start..(start + count).min(len))
+    let start = (i * BUNDLE_SIZE) as usize;
+    Some(start..start + BUNDLE_SIZE as usize)
 }
 
-async fn headers(State(s): State<AppState>, Query(range): Query<Range>) -> Response {
+async fn header_bundle(State(s): State<AppState>, Path(i): Path<u64>) -> Response {
     let idx = s.index.read().unwrap();
-    let Some(r) = clamp(&range, idx.entries.len()) else {
-        return error(StatusCode::NOT_FOUND, "no headers from that height");
+    let Some(r) = bundle_range(&idx, i) else {
+        return not_found();
     };
-    binary(idx.entries[r].iter().flat_map(|e| e.header).collect())
+    let bytes = idx.entries[r]
+        .iter()
+        .flat_map(|e| e.header.to_bytes())
+        .collect();
+    binary(bytes, IMMUTABLE)
 }
 
-async fn filters(State(s): State<AppState>, Query(range): Query<Range>) -> Response {
+async fn filter_bundle(State(s): State<AppState>, Path(i): Path<u64>) -> Response {
     let idx = s.index.read().unwrap();
-    let Some(r) = clamp(&range, idx.entries.len()) else {
-        return error(StatusCode::NOT_FOUND, "no filters from that height");
+    let Some(r) = bundle_range(&idx, i) else {
+        return not_found();
     };
-    let mut out = Vec::new();
-    for e in &idx.entries[r] {
-        write_varint(&mut out, e.filter.len() as u64);
-        out.extend_from_slice(&e.filter);
+    let filters: Vec<Vec<u8>> = idx.entries[r].iter().map(|e| e.filter.clone()).collect();
+    binary(encode_filter_bundle(i, &filters), IMMUTABLE)
+}
+
+async fn page(State(s): State<AppState>, Path(p): Path<u64>, headers: HeaderMap) -> Response {
+    let idx = s.index.read().unwrap();
+    let Some(tip) = idx.tip() else {
+        return not_found();
+    };
+    let Some(start) = p.checked_mul(PAGE_SIZE).filter(|&h| h <= tip) else {
+        return not_found();
+    };
+    let end = (start + PAGE_SIZE - 1).min(tip);
+    let entries = &idx.entries[start as usize..=end as usize];
+    let etag = format!("\"{}\"", hex::encode(entries[entries.len() - 1].hash));
+    let settled = end == start + PAGE_SIZE - 1 && tip - end >= FINALITY_DEPTH;
+    let cache = if settled { IMMUTABLE } else { NO_CACHE };
+    let tag = HeaderValue::from_str(&etag).expect("hex etag");
+    if headers.get(header::IF_NONE_MATCH) == Some(&tag) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, tag),
+                (header::CACHE_CONTROL, HeaderValue::from_static(cache)),
+            ],
+        )
+            .into_response();
     }
-    binary(out)
+    let body = Page {
+        index: p,
+        entries: entries
+            .iter()
+            .map(|e| BlockEntry {
+                header: e.header.clone(),
+                filter: e.filter.clone(),
+            })
+            .collect(),
+    }
+    .to_bytes();
+    let mut resp = binary(body, cache);
+    resp.headers_mut().insert(header::ETAG, tag);
+    resp
+}
+
+async fn checkpoints(State(s): State<AppState>) -> Response {
+    let idx = s.index.read().unwrap();
+    let cps: Vec<Hash32> = idx
+        .entries
+        .iter()
+        .skip(BUNDLE_SIZE as usize - 1)
+        .step_by(BUNDLE_SIZE as usize)
+        .map(|e| e.filter_header)
+        .collect();
+    binary(encode_checkpoints(&cps), NO_CACHE)
 }
 
 async fn filter_header(State(s): State<AppState>, Path(height): Path<u64>) -> Response {
@@ -113,54 +195,151 @@ async fn filter_header(State(s): State<AppState>, Path(height): Path<u64>) -> Re
         .ok()
         .and_then(|h| idx.entries.get(h))
     {
-        Some(e) => Json(json!({
-            "height": height,
-            "block_hash": hex::encode(e.hash),
-            "filter_header": hex::encode(e.filter_header),
-        }))
-        .into_response(),
-        None => error(StatusCode::NOT_FOUND, "no block at that height"),
+        Some(e) => binary(encode_filter_header(&e.hash, &e.filter_header), NO_CACHE),
+        None => not_found(),
     }
 }
 
-async fn block(State(s): State<AppState>, Path(height): Path<u64>) -> Response {
-    let hash = {
-        let idx = s.index.read().unwrap();
-        match usize::try_from(height)
-            .ok()
-            .and_then(|h| idx.entries.get(h))
-        {
-            Some(e) => e.hash,
-            None => return error(StatusCode::NOT_FOUND, "no block at that height"),
-        }
+async fn block(State(s): State<AppState>, Path(hash_hex): Path<String>) -> Response {
+    let Some(hash) = hex::decode(&hash_hex)
+        .ok()
+        .and_then(|b| Hash32::try_from(b).ok())
+        .filter(|_| hash_hex.len() == 64 && hash_hex == hash_hex.to_lowercase())
+    else {
+        return not_found();
     };
-    let resp = match s
-        .rpc
-        .call("get_block", json!({ "hash": hex::encode(hash) }))
-        .await
-    {
+    // Only blocks on the chain the server follows; anything else would let a wallet probe the
+    // node's side branches.
+    if !s.index.read().unwrap().heights.contains_key(&hash) {
+        return not_found();
+    }
+    let resp = match s.rpc.call("get_block", json!({ "hash": hash_hex })).await {
         Ok(r) => r,
-        Err(e) => return error(StatusCode::BAD_GATEWAY, e),
+        Err(e) => return text(StatusCode::BAD_GATEWAY, e),
     };
     let Ok(raw) = hex::decode(resp["raw_hex"].as_str().unwrap_or("")) else {
-        return error(StatusCode::BAD_GATEWAY, "bad block from node");
+        return text(StatusCode::BAD_GATEWAY, "bad block from node");
     };
     match Block::from_bytes(&raw) {
-        Ok(b) if b.header.block_hash() == hash => binary(raw),
-        _ => error(StatusCode::BAD_GATEWAY, "node returned the wrong block"),
+        Ok(b) if b.header.block_hash() == hash => binary(raw, IMMUTABLE),
+        _ => text(StatusCode::BAD_GATEWAY, "node returned the wrong block"),
+    }
+}
+
+async fn mempool(State(s): State<AppState>) -> Response {
+    let idx = s.index.read().unwrap();
+    let batches: Vec<_> = idx
+        .batches
+        .iter()
+        .filter_map(|(id, _)| idx.batch(*id))
+        .collect();
+    binary(encode_mempool(&batches), NO_CACHE)
+}
+
+async fn mempool_batch(State(s): State<AppState>, Path(batch_id): Path<u64>) -> Response {
+    let idx = s.index.read().unwrap();
+    let Some((_, txids)) = idx.batches.iter().find(|(id, _)| *id == batch_id) else {
+        return not_found();
+    };
+    let txs: Vec<Vec<u8>> = txids
+        .iter()
+        .filter_map(|t| idx.mempool.get(t).map(|m| m.raw.clone()))
+        .collect();
+    if txs.is_empty() {
+        return not_found();
+    }
+    binary(encode_tx_list(&txs), NO_CACHE)
+}
+
+fn txid_response(txid: &serde_json::Value) -> Response {
+    match txid
+        .as_str()
+        .and_then(|t| hex::decode(t).ok())
+        .filter(|t| t.len() == 32)
+    {
+        Some(t) => binary(t, NO_CACHE),
+        None => text(StatusCode::BAD_GATEWAY, "the node returned no txid"),
     }
 }
 
 async fn submit_tx(State(s): State<AppState>, body: Bytes) -> Response {
-    if xsl_core::types::Transaction::from_bytes(&body).is_err() {
-        return error(StatusCode::BAD_REQUEST, "not a valid transaction");
+    if Transaction::from_bytes(&body).is_err() {
+        return text(StatusCode::BAD_REQUEST, "not a valid transaction");
     }
     match s
         .rpc
         .call("submit_tx", json!({ "tx_hex": hex::encode(&body) }))
         .await
     {
-        Ok(r) => Json(json!({ "txid": r["txid"], "fee": r["fee"] })).into_response(),
-        Err(e) => error(StatusCode::BAD_REQUEST, e),
+        Ok(r) => txid_response(&r["txid"]),
+        Err(e) => text(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn submit_bump(State(s): State<AppState>, body: Bytes) -> Response {
+    match s
+        .rpc
+        .call("bump_tx", json!({ "bump_hex": hex::encode(&body) }))
+        .await
+    {
+        Ok(r) => {
+            // The node relays bumps to its peers but doesn't report them, so the stream only
+            // carries bumps submitted here.
+            let _ = s.stream.send(std::sync::Arc::new(
+                StreamMessage::Bump(body.to_vec()).to_bytes(),
+            ));
+            txid_response(&r["txid"])
+        }
+        Err(e) => text(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn stream(State(s): State<AppState>, ws: WebSocketUpgrade) -> Response {
+    ws.max_message_size(4096)
+        .on_upgrade(move |socket| run_stream(s, socket))
+}
+
+async fn run_stream(s: AppState, mut socket: WebSocket) {
+    // Subscribe before reading the status, so nothing falls between the two.
+    let mut rx = s.stream.subscribe();
+    let Some(welcome) = current_status(&s.index.read().unwrap()) else {
+        let _ = socket.send(Message::Close(None)).await;
+        return;
+    };
+    let hello = StreamMessage::Welcome(welcome).to_bytes();
+    if socket.send(Message::Binary(hello.into())).await.is_err() {
+        return;
+    }
+    let mut ping = tokio::time::interval(PING_EVERY);
+    ping.tick().await;
+    let mut last_pong = Instant::now();
+    loop {
+        tokio::select! {
+            msg = rx.recv() => match msg {
+                Ok(bytes) => {
+                    if socket.send(Message::Binary(bytes.to_vec().into())).await.is_err() {
+                        return;
+                    }
+                }
+                // Too far behind: the wallet reconnects and catches up over HTTPS.
+                Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => {
+                    let _ = socket.send(Message::Close(None)).await;
+                    return;
+                }
+            },
+            _ = ping.tick() => {
+                if last_pong.elapsed() > PING_TIMEOUT
+                    || socket.send(Message::Ping(Bytes::new())).await.is_err()
+                {
+                    return;
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Pong(_))) => last_pong = Instant::now(),
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                // Wallets send nothing else; anything they do send is ignored.
+                Some(Ok(_)) => {}
+            },
+        }
     }
 }

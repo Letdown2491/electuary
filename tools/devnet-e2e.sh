@@ -38,8 +38,8 @@ rpc() {
 }
 "$E/electuary" --network devnet --rpc-cookie "$WORK/node/.cookie" --listen 127.0.0.1:8750 >"$WORK/server.log" 2>&1 &
 PIDS+=($!)
-for _ in $(seq 60); do curl -sf http://127.0.0.1:8750/v0/info >/dev/null && break; sleep 0.5; done
-curl -sf http://127.0.0.1:8750/v0/info >/dev/null || die "the server didn't start"
+for _ in $(seq 60); do curl -sf http://127.0.0.1:8750/v1/status >/dev/null && break; sleep 0.5; done
+curl -sf http://127.0.0.1:8750/v1/status >/dev/null || die "the server didn't start"
 
 export ELECTUARY_PASSWORD=devnet-test-password
 W() { "$E/electuary-wallet" --network devnet --wallet "$WORK/$1.wallet" "${@:2}"; }
@@ -52,7 +52,8 @@ mine() {
     local want
     want=$(rpc info '{}' | jq '.result.height')
     for _ in $(seq 60); do
-        [ "$(curl -sf http://127.0.0.1:8750/v0/info | jq '.height')" = "$want" ] && return
+        # The server has a block at this height once it has caught up.
+        curl -sf "http://127.0.0.1:8750/v1/filter-header/$want" >/dev/null && return
         sleep 0.5
     done
     die "the server didn't reach height $want"
@@ -95,11 +96,18 @@ same_as_node a
 step "A pays B 1.5 XSL"
 B0=$(W b receive)
 W a send "$B0" 1.5 --yes >/dev/null 2>&1 || die "A's send failed"
-W a balance --offline | grep -q '^pending:' || die "A doesn't show its pending send"
+W a balance --offline | grep -q '^outgoing, unconfirmed:' || die "A doesn't show its pending send"
+for _ in $(seq 20); do
+    W b balance 2>/dev/null | grep -q '^incoming, unconfirmed: 1.5 XSL$' && break
+    sleep 0.5
+done
+W b balance --offline | grep -q '^incoming, unconfirmed: 1.5 XSL$' || die "B doesn't see the unconfirmed payment"
+echo "ok: B sees the payment before it confirms"
 mine "$C0" 1
 expect "$(spendable b)" 1.5 "B's balance"
 same_as_node a
-W a balance | grep -q '^pending:' && die "A's send is still pending after it confirmed"
+W a balance 2>/dev/null | grep -q 'unconfirmed:' && die "A's send is still pending after it confirmed"
+W b balance --offline | grep -q 'unconfirmed:' && die "B still shows the payment as unconfirmed"
 
 step "B pays 0.5 XSL back, then empties itself to C"
 W b send "$(W a receive)" 0.5 --yes >/dev/null 2>&1 || die "B's send failed"
@@ -115,6 +123,23 @@ step "restoring A from its phrase finds the same balance"
 echo "$PHRASE_A" | W a2 restore --server http://127.0.0.1:8750 >/dev/null 2>&1 || die "second restore failed"
 expect "$(spendable a2)" "$(spendable a)" "restored A's balance"
 W a2 history --offline | grep -q 'pending' && die "restored wallet shows a pending tx"
+
+step "watching C live while A pays it"
+W c watch >"$WORK/watch.log" 2>&1 &
+WATCH=$!
+PIDS+=($WATCH)
+for _ in $(seq 60); do grep -q '^watching' "$WORK/watch.log" && break; sleep 0.5; done
+W a send "$C0" 0.1 --yes >/dev/null 2>&1 || die "A's send to C failed"
+for _ in $(seq 60); do grep -q '^incoming, unconfirmed: 0.1 XSL$' "$WORK/watch.log" && break; sleep 0.5; done
+grep -q '^incoming, unconfirmed: 0.1 XSL$' "$WORK/watch.log" || die "watch didn't show the unconfirmed payment"
+echo "ok: watch showed the payment within seconds"
+lines=$(grep -c '^spendable:' "$WORK/watch.log")
+mine "$B0" 1
+for _ in $(seq 60); do [ "$(grep -c '^spendable:' "$WORK/watch.log")" -gt "$lines" ] && break; sleep 0.5; done
+[ "$(grep -c '^spendable:' "$WORK/watch.log")" -gt "$lines" ] || die "watch didn't pick up the new block"
+kill "$WATCH"
+wait "$WATCH" 2>/dev/null || true
+expect "$(grep '^spendable:' "$WORK/watch.log" | tail -1 | sed 's/^spendable: \(.*\) XSL$/\1/')" "$(spendable c)" "C's balance as watch saw it"
 
 step "checking the server never saw an address"
 for addr in "$A0" "$A38" "$A60" "$B0" "$C0"; do
