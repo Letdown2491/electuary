@@ -77,6 +77,7 @@ python3 tools/check_protocol_vectors.py
 cargo deny check   # known vulnerabilities and licences of dependencies; needs cargo-deny
 cargo test --release --manifest-path tools/scruple-compat/Cargo.toml   # needs cmake and a C++ compiler
 tools/devnet-e2e.sh   # runs a devnet node, a server and wallets end to end; also needs curl and jq
+promtool check config deploy/monitoring/prometheus.yml   # the alert rules; needs Prometheus's promtool
 ```
 
 ## License
