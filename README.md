@@ -55,12 +55,11 @@ target/release/electuary-wallet watch
 
 The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. Give `--server` more than once to compare servers run by different people; with one server, the wallet can't tell whether it lies.
 
-The server listens on localhost only. To reach it from another machine, put a TLS reverse proxy in front.
+The server listens on localhost only. To let other people's wallets use it, follow [`docs/running-a-server.md`](./docs/running-a-server.md), which puts it behind HTTPS with per-wallet rate limits.
 
 ### What this version leaves out
 
 - **Double-spend proofs on the stream.** The node doesn't hand them out over RPC yet, so the server can't pass them on. Fee bumps reach the stream only when they're submitted through the same server.
-- **Rate limits.** The server doesn't yet cap connections or requests, so keep it behind a proxy that does.
 - **Multisig vaults and fee bumps in the wallet.** Only single-key addresses can be spent.
 - **Wallet birthdays.** Restores scan from the genesis block, which is quick while the chain is young.
 

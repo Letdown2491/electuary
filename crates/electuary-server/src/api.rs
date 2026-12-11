@@ -1,10 +1,12 @@
 //! The HTTPS requests and live stream of protocol v1 (`docs/protocol-v1.md`).
 
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -15,11 +17,13 @@ use electuary_protocol::{
 };
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::Semaphore;
 use xsl_core::filter::{BUNDLE_SIZE, FINALITY_DEPTH};
 use xsl_core::types::{Block, Transaction};
 use xsl_core::Hash32;
 
 use crate::index::{Index, SharedIndex, Stream};
+use crate::limits::{self, SharedLimits};
 use crate::rpc::Rpc;
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
@@ -33,6 +37,9 @@ pub struct AppState {
     pub index: SharedIndex,
     pub rpc: Rpc,
     pub stream: Stream,
+    pub limits: SharedLimits,
+    /// Block downloads waiting on the node at once; the rest queue.
+    pub node_calls: Arc<Semaphore>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -50,6 +57,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/bump", post(submit_bump))
         .route("/v1/stream", get(stream))
         .layer(DefaultBodyLimit::max(MAX_SUBMISSION))
+        .layer(axum::middleware::from_fn_with_state(
+            state.limits.clone(),
+            limits::rate_limit,
+        ))
         .layer(axum::middleware::map_response(cors))
         .with_state(state)
 }
@@ -213,6 +224,9 @@ async fn block(State(s): State<AppState>, Path(hash_hex): Path<String>) -> Respo
     if !s.index.read().unwrap().heights.contains_key(&hash) {
         return not_found();
     }
+    let Ok(_permit) = s.node_calls.acquire().await else {
+        return text(StatusCode::SERVICE_UNAVAILABLE, "shutting down");
+    };
     let resp = match s.rpc.call("get_block", json!({ "hash": hash_hex })).await {
         Ok(r) => r,
         Err(e) => return text(StatusCode::BAD_GATEWAY, e),
@@ -294,9 +308,21 @@ async fn submit_bump(State(s): State<AppState>, body: Bytes) -> Response {
     }
 }
 
-async fn stream(State(s): State<AppState>, ws: WebSocketUpgrade) -> Response {
+async fn stream(
+    State(s): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let slot = match limits::stream_slot(&s.limits, peer, &headers) {
+        Ok(slot) => slot,
+        Err(resp) => return resp,
+    };
     ws.max_message_size(4096)
-        .on_upgrade(move |socket| run_stream(s, socket))
+        .on_upgrade(move |socket| async move {
+            run_stream(s, socket).await;
+            drop(slot);
+        })
 }
 
 async fn run_stream(s: AppState, mut socket: WebSocket) {

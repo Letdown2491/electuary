@@ -4,6 +4,7 @@
 mod api;
 mod chainfile;
 mod index;
+mod limits;
 mod rpc;
 
 use std::path::PathBuf;
@@ -31,6 +32,16 @@ struct Args {
     /// Folder for the server's chain file (default: <data dir>/electuary/server).
     #[arg(long)]
     data_dir: Option<PathBuf>,
+    /// Read each client's address from the X-Forwarded-For header that your reverse proxy sets.
+    /// Turn this on only behind a proxy; otherwise clients could pick their own address.
+    #[arg(long)]
+    trust_proxy: bool,
+    /// Most live-stream connections at once.
+    #[arg(long, default_value_t = 2_000)]
+    max_streams: usize,
+    /// Most live-stream connections from one address (or IPv6 /64) at once.
+    #[arg(long, default_value_t = 4)]
+    max_streams_per_ip: usize,
     /// Address to serve wallets on. Put a TLS reverse proxy in front for remote wallets.
     #[arg(long, default_value = "127.0.0.1:8750")]
     listen: String,
@@ -96,8 +107,27 @@ async fn main() {
         stream.clone(),
         chain,
     ));
-    let app = api::router(api::AppState { index, rpc, stream });
-    if let Err(e) = axum::serve(listener, app).await {
+    let limits = Arc::new(limits::Limits::new(
+        args.trust_proxy,
+        args.max_streams,
+        args.max_streams_per_ip,
+    ));
+    let pruned = limits.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            pruned.prune();
+        }
+    });
+    let app = api::router(api::AppState {
+        index,
+        rpc,
+        stream,
+        limits,
+        node_calls: Arc::new(tokio::sync::Semaphore::new(16)),
+    });
+    let service = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
+    if let Err(e) = axum::serve(listener, service).await {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
