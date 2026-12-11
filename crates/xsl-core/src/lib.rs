@@ -18,6 +18,7 @@ pub mod params;
 pub mod pow;
 pub mod tx;
 pub mod types;
+pub mod vault;
 
 /// A 32-byte hash.
 pub type Hash32 = [u8; 32];

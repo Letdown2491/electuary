@@ -12,6 +12,7 @@ use xsl_core::types::{address_hash_v1, OutPoint, Output, Transaction, PK_LEN};
 use xsl_core::Hash32;
 
 use crate::checkpoints::Checkpoint;
+use crate::vault::{vault_addresses, WalletVault};
 use crate::Error;
 
 /// Consecutive unused addresses kept on each chain (receive and change), as in Scruple's wallet.
@@ -121,6 +122,19 @@ pub struct WalletState {
     /// and spends made elsewhere with the same seed.
     #[serde(default, with = "hex_list")]
     pub unconfirmed: Vec<Vec<u8>>,
+    /// Multisig vaults the wallet watches.
+    #[serde(default)]
+    pub vaults: Vec<WalletVault>,
+}
+
+/// Whose coins: the wallet's own keys, or one of its vaults (by position in
+/// [`WalletState::vaults`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Account {
+    /// The wallet's single-key addresses.
+    Wallet,
+    /// A multisig vault.
+    Vault(usize),
 }
 
 impl WalletState {
@@ -136,6 +150,7 @@ impl WalletState {
             txs: Vec::new(),
             pending: Vec::new(),
             unconfirmed: Vec::new(),
+            vaults: Vec::new(),
         }
     }
 
@@ -159,12 +174,55 @@ impl WalletState {
 
     /// Map from address hash to HD index.
     pub fn address_index(&self) -> HashMap<Hash32, u32> {
-        self.keys.iter().map(|k| (k.addr_hash(), k.index)).collect()
+        self.owned(Account::Wallet)
+    }
+
+    /// Map from address hash to index for every address `account` owns: the wallet's derived
+    /// keys, or a vault's whole pool.
+    pub fn owned(&self, account: Account) -> HashMap<Hash32, u32> {
+        match account {
+            Account::Wallet => self.keys.iter().map(|k| (k.addr_hash(), k.index)).collect(),
+            Account::Vault(v) => {
+                let vault = &self.vaults[v].vault;
+                vault_addresses(vault, vault.pool_size())
+                    .into_iter()
+                    .zip(0..)
+                    .collect()
+            }
+        }
+    }
+
+    /// Every account: the wallet, then each vault.
+    pub fn accounts(&self) -> impl Iterator<Item = Account> {
+        std::iter::once(Account::Wallet).chain((0..self.vaults.len()).map(Account::Vault))
+    }
+
+    /// Addresses a sync must look for: the wallet's derived keys, and each vault's addresses up
+    /// to its gap limit.
+    pub fn watched(&self) -> HashSet<Hash32> {
+        let mut out: HashSet<Hash32> = self.keys.iter().map(KeyEntry::addr_hash).collect();
+        for v in 0..self.vaults.len() {
+            let count = self.required_count(Account::Vault(v));
+            out.extend(vault_addresses(&self.vaults[v].vault, count));
+        }
+        out
+    }
+
+    /// Every address any account owns.
+    pub fn all_owned(&self) -> HashSet<Hash32> {
+        self.accounts()
+            .flat_map(|a| self.owned(a).into_keys())
+            .collect()
     }
 
     /// Indices that received or spent anything, confirmed or pending.
     pub fn used_indices(&self) -> HashSet<u32> {
-        let by_addr = self.address_index();
+        self.used_in(Account::Wallet)
+    }
+
+    /// Indices of `account` that received or spent anything, confirmed or pending.
+    pub fn used_in(&self, account: Account) -> HashSet<u32> {
+        let by_addr = self.owned(account);
         let mut used = HashSet::new();
         for raw in self
             .txs
@@ -186,7 +244,13 @@ impl WalletState {
 
     /// The highest index the gap limit requires on both chains.
     pub fn required_key_count(&self) -> u32 {
-        let used = self.used_indices();
+        self.required_count(Account::Wallet)
+    }
+
+    /// How many of `account`'s addresses the gap limit requires watching. A vault's is capped
+    /// at its pool.
+    pub fn required_count(&self, account: Account) -> u32 {
+        let used = self.used_in(account);
         let top = |parity: u32| {
             used.iter()
                 .filter(|i| *i % 2 == parity)
@@ -194,21 +258,47 @@ impl WalletState {
                 .map_or(parity, |i| i + 2)
         };
         // GAP_LIMIT unused indices of each parity after the highest used one.
-        top(0).max(top(1)) + 2 * GAP_LIMIT
+        let n = top(0).max(top(1)) + 2 * GAP_LIMIT;
+        match account {
+            Account::Wallet => n,
+            Account::Vault(v) => n.min(self.vaults[v].vault.pool_size()),
+        }
     }
 
     /// The lowest unused index with the given parity (0 for receive, 1 for change).
     pub fn next_unused(&self, parity: u32) -> u32 {
-        let used = self.used_indices();
-        (0..)
-            .map(|i| 2 * i + parity)
-            .find(|i| !used.contains(i))
-            .expect("unbounded")
+        self.next_unused_in(Account::Wallet, parity)
+            .expect("the wallet's keys are unbounded")
     }
 
-    /// Every coin the wallet has held, with its status.
+    /// The lowest unused index of `account` with the given parity, or `None` when a vault has
+    /// used its whole pool. A single-address vault always uses index 0.
+    pub fn next_unused_in(&self, account: Account, parity: u32) -> Option<u32> {
+        let used = self.used_in(account);
+        let limit = match account {
+            Account::Wallet => u32::MAX,
+            Account::Vault(v) => {
+                let pool = self.vaults[v].vault.pool_size();
+                if pool == 1 {
+                    return Some(0);
+                }
+                pool
+            }
+        };
+        (0..)
+            .map(|i| 2 * i + parity)
+            .take_while(|i| *i < limit)
+            .find(|i| !used.contains(i))
+    }
+
+    /// Every coin the wallet's own keys have held, with its status.
     pub fn coins(&self) -> Vec<WalletCoin> {
-        let by_addr = self.address_index();
+        self.coins_in(Account::Wallet)
+    }
+
+    /// Every coin `account` has held, with its status.
+    pub fn coins_in(&self, account: Account) -> Vec<WalletCoin> {
+        let by_addr = self.owned(account);
         let mut coins: BTreeMap<OutPoint, WalletCoin> = BTreeMap::new();
         for wtx in &self.txs {
             let Ok(tx) = Transaction::from_bytes(&wtx.raw) else {
@@ -270,12 +360,17 @@ impl WalletState {
         coins.into_values().chain(list).collect()
     }
 
-    /// Balance, split by what can be spent now.
+    /// Balance of the wallet's own keys, split by what can be spent now.
     pub fn balance(&self) -> Result<Balance, Error> {
+        self.balance_in(Account::Wallet)
+    }
+
+    /// Balance of `account`, split by what can be spent now.
+    pub fn balance_in(&self, account: Account) -> Result<Balance, Error> {
         let maturity = self.network()?.coinbase_maturity();
         let tip = self.tip_height().unwrap_or(0);
         let mut b = Balance::default();
-        for c in self.coins() {
+        for c in self.coins_in(account) {
             let amount = c.output.amount;
             match (c.spent, c.outpoint) {
                 (Spent::Confirmed, _) => {}
@@ -290,9 +385,14 @@ impl WalletState {
         Ok(b)
     }
 
-    /// The wallet's transactions with their effect on the balance, oldest first.
+    /// The wallet's own transactions with their effect on its balance, oldest first.
     pub fn history(&self) -> Vec<HistoryEntry> {
-        let by_addr = self.address_index();
+        self.history_in(Account::Wallet)
+    }
+
+    /// `account`'s transactions with their effect on its balance, oldest first.
+    pub fn history_in(&self, account: Account) -> Vec<HistoryEntry> {
+        let by_addr = self.owned(account);
         let mut values: HashMap<OutPoint, u64> = HashMap::new();
         let mut out = Vec::new();
         let mut entry = |tx: &Transaction, height: Option<u64>, tx_index: u32| {
@@ -315,21 +415,25 @@ impl WalletState {
                     }
                 }
             }
-            HistoryEntry {
+            // Transactions of the wallet's other accounts don't belong here.
+            let touches = received > 0
+                || spent > 0
+                || tx.auth.iter().any(|a| by_addr.contains_key(&a.addr_hash()));
+            touches.then(|| HistoryEntry {
                 height,
                 txid: tx.txid(),
                 net: received as i128 - spent as i128,
                 coinbase: tx.is_coinbase(),
-            }
+            })
         };
         for wtx in &self.txs {
             if let Ok(tx) = Transaction::from_bytes(&wtx.raw) {
-                out.push(entry(&tx, Some(wtx.height), wtx.tx_index));
+                out.extend(entry(&tx, Some(wtx.height), wtx.tx_index));
             }
         }
         for raw in self.unconfirmed_raws() {
             if let Ok(tx) = Transaction::from_bytes(raw) {
-                out.push(entry(&tx, None, 0));
+                out.extend(entry(&tx, None, 0));
             }
         }
         out

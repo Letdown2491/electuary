@@ -796,3 +796,91 @@ fn the_starting_checkpoint_steps_back_at_random() {
     );
     assert_eq!(starting_checkpoint(&cps, 500, 10_000, &mut rng), None);
 }
+
+/// Mine a block whose reward goes to a vault address (address version 2).
+fn push_vault_block(chain: &mut Vec<Block>, to: Hash32) {
+    push_block(chain, to, vec![]);
+    let block = chain.last_mut().unwrap();
+    block.transactions[0].outputs[0].addr_version = 2;
+    block.header.merkle_root = Block::compute_merkle_root(&block.transactions);
+}
+
+#[test]
+fn imported_vaults_find_their_payments_and_keep_their_own_balance() {
+    use electuary_client::vault::{add_vault, backup_json, parse_vault};
+    use electuary_client::Account;
+    use xsl_core::vault::{Cosigner, CosignerRole, Vault};
+
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    // Only key 0 of our pool needs to be real, to recognise the wallet as a cosigner; the
+    // rest just have to differ.
+    let fake = |who: u8, i: u32| {
+        let mut k = [who; 83];
+        k[..4].copy_from_slice(&i.to_le_bytes());
+        k
+    };
+    let mut ours: Vec<[u8; 83]> = (0..100).map(|i| fake(1, i)).collect();
+    ours[0] = seed.vault_key_at(0, 0).pubkey;
+    let vault = Vault::new(
+        "Savings".into(),
+        2,
+        0,
+        vec![
+            Cosigner {
+                role: CosignerRole::Desktop,
+                label: "pc".into(),
+                pool: ours,
+                reserve: vec![],
+            },
+            Cosigner {
+                role: CosignerRole::Phone,
+                label: "phone".into(),
+                pool: (0..100).map(|i| fake(2, i)).collect(),
+                reserve: vec![],
+            },
+        ],
+    )
+    .unwrap();
+
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
+    push_vault_block(&mut chain, vault.addr_hash_at(0));
+    push_vault_block(&mut chain, vault.addr_hash_at(30));
+    push_vault_block(&mut chain, vault.addr_hash_at(64)); // past the first gap window
+    push_block(&mut chain, STRANGER, vec![]);
+    let server = Mock::new("honest", chain.clone());
+
+    // The wallet syncs first, then the vault is added and found in blocks it already holds.
+    let mut state = WalletState::new(NET);
+    run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    let text = backup_json(&vault, NET, 0);
+    let v = add_vault(&mut state, parse_vault(&text, NET).unwrap(), &seed).unwrap();
+    assert!(add_vault(&mut state, vault.clone(), &seed).is_err());
+    let me = state.vaults[v].me.expect("the wallet is a cosigner");
+    assert_eq!(state.vaults[v].vault.cosigners[me].label, "pc");
+    let report = run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    assert_eq!(report.new_txs, 3);
+    let account = Account::Vault(v);
+    assert_eq!(
+        state.balance_in(account).unwrap().spendable,
+        3 * BLOCK_REWARD
+    );
+    assert_eq!(state.balance().unwrap().spendable, BLOCK_REWARD);
+    assert_eq!(state.history_in(account).len(), 3);
+    assert_eq!(state.history().len(), 1);
+    assert_eq!(state.next_unused_in(account, 0), Some(2));
+
+    // New payments to the vault are found on later syncs, and its state survives saving.
+    push_vault_block(&mut chain, vault.addr_hash_at(66));
+    for _ in 0..NET.coinbase_maturity() {
+        push_block(&mut chain, STRANGER, vec![]);
+    }
+    *server.blocks.borrow_mut() = chain;
+    let mut state: WalletState =
+        serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+    run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    assert_eq!(
+        state.balance_in(account).unwrap().spendable,
+        4 * BLOCK_REWARD
+    );
+}

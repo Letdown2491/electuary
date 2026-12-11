@@ -23,4 +23,5 @@ sqisign-rs = "=0.6.1"
 xsl-core = { path = "../../crates/xsl-core" }
 
 [dev-dependencies]
+electuary-client = { path = "../../crates/electuary-client" }
 bip39 = "2.2"

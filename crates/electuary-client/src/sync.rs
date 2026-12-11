@@ -659,7 +659,7 @@ fn involves(tx: &Transaction, ours: &HashSet<Hash32>) -> bool {
 
 /// Keep the transactions in `block` that pay or spend from the wallet. Returns how many were new.
 fn take_wallet_txs(state: &mut WalletState, height: u64, block: &Block) -> usize {
-    let ours: HashSet<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
+    let ours = state.all_owned();
     let mut added = 0;
     for (i, tx) in block.transactions.iter().enumerate() {
         let known = state
@@ -688,8 +688,8 @@ async fn scan_mempool<S: Server>(
     decoys_per_match: u32,
     rng: &mut impl RngCore,
 ) -> Result<Vec<Vec<u8>>, Error> {
-    let ours: HashSet<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
-    let keys: Vec<Hash32> = ours.iter().copied().collect();
+    let keys: Vec<Hash32> = state.watched().into_iter().collect();
+    let ours = state.all_owned();
     let batches = server::mempool(primary).await?;
     let mut found = Vec::new();
     let mut fetch: Vec<(u64, bool)> = Vec::new();
@@ -828,20 +828,26 @@ pub async fn sync<S: Server>(
     // Match filters, download blocks, and widen the address window until it stops growing.
     let base = state.base();
     let tip = state.next_height();
-    let mut scanned_keys = state.keys.len();
+    // Addresses already looked for up to `scanned_height`: the wallet's keys and the vaults
+    // that earlier syncs scanned. Newly imported vaults are looked for from the start.
+    let mut scanned: HashSet<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
+    for wv in state.vaults.iter().filter(|v| v.scanned) {
+        scanned.extend(crate::vault::vault_addresses(
+            &wv.vault,
+            wv.vault.pool_size(),
+        ));
+    }
     let mut scanned_height = (unchanged as u64).clamp(base, tip);
     loop {
         let required = state.required_key_count();
         derive_keys(state, seed, required, &mut progress);
-        let new_keys: Vec<Hash32> = state.keys[scanned_keys..]
-            .iter()
-            .map(KeyEntry::addr_hash)
-            .collect();
-        let all_keys: Vec<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
+        let watched = state.watched();
+        let new_keys: Vec<Hash32> = watched.difference(&scanned).copied().collect();
+        let all_keys: Vec<Hash32> = watched.iter().copied().collect();
         let mut matches: BTreeSet<u64> = BTreeSet::new();
         matches.extend(matching_heights(state, base..scanned_height, &new_keys)?);
         matches.extend(matching_heights(state, scanned_height..tip, &all_keys)?);
-        scanned_keys = state.keys.len();
+        scanned.extend(watched);
         scanned_height = tip;
 
         let mut fetches: Vec<(u64, bool)> = matches.iter().map(|&h| (h, true)).collect();
@@ -868,9 +874,15 @@ pub async fn sync<S: Server>(
                 report.decoy_blocks += 1;
             }
         }
-        if state.required_key_count() as usize <= state.keys.len() {
+        // Done once the wallet has every key its gap limit needs and nothing new to look for.
+        if state.required_key_count() as usize <= state.keys.len()
+            && state.watched().is_subset(&scanned)
+        {
             break;
         }
+    }
+    for wv in &mut state.vaults {
+        wv.scanned = true;
     }
 
     // Settle pending transactions.
@@ -945,8 +957,8 @@ pub fn alert_concerns(state: &WalletState, alert: &DsProofAlert) -> Option<Strin
             .any(|t| t.txid() == *txid)
     };
     let coin = state
-        .coins()
-        .iter()
+        .accounts()
+        .flat_map(|a| state.coins_in(a))
         .any(|c| c.outpoint == Some(alert.outpoint));
     let short = |t: &Hash32| hex::encode(&t[..8]);
     if coin || ours(&alert.original_txid) || ours(&alert.conflicting_txid) {
@@ -977,7 +989,7 @@ pub enum BatchMatch {
 
 /// Match a live mempool batch against the wallet's addresses, without any request.
 pub fn match_batch(state: &WalletState, batch: &MempoolBatch) -> Result<BatchMatch, Error> {
-    let ours: HashSet<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
+    let ours = state.watched();
     match &batch.body {
         BatchBody::Full(txs) => {
             let found: Vec<Vec<u8>> = txs

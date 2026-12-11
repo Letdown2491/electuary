@@ -323,3 +323,87 @@ fn difficulty_matches_scruple() {
         }
     }
 }
+
+/// Vault keys, addresses, security codes, backups and `xslms1:v:` messages agree with
+/// Scruple's wallet both ways.
+#[test]
+fn vaults_match_scruple() {
+    use scruple::crypto::derive_multisig_pubkey;
+    use scruple::multisig_qr::CosignerRole as SRole;
+    use scruple::wallet::{MultisigVault, VaultBackupConfig};
+
+    let phrases = [
+        PHRASE,
+        "legal winner thank year wave sausage worth useful legal winner thank year wave \
+         sausage worth useful legal winner thank year wave sausage worth title",
+        "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd \
+         amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless",
+    ];
+    for account in [0u32, 3] {
+        let mut pools = Vec::new();
+        for p in phrases {
+            let seed = MasterSeed::from_phrase(p).unwrap();
+            let pool: Vec<[u8; 83]> = (0..4)
+                .map(|i| seed.vault_key_at(account, i).pubkey)
+                .collect();
+            for (i, pk) in pool.iter().enumerate() {
+                assert_eq!(
+                    *pk,
+                    derive_multisig_pubkey(seed.as_bytes(), account, i as u32)
+                );
+            }
+            pools.push(pool);
+        }
+        let roles = [SRole::Desktop, SRole::Phone, SRole::OfflineBackup];
+        let theirs = MultisigVault::new_with_pools(
+            "Savings".into(),
+            2,
+            account,
+            pools
+                .iter()
+                .zip(roles)
+                .zip(["pc", "phone", "paper"])
+                .map(|((pool, role), label)| (label.to_string(), role, pool.clone(), None))
+                .collect(),
+            1_700_000_000,
+        )
+        .unwrap();
+
+        // Their backup file, read by us.
+        let json = VaultBackupConfig::from_vault(SNetwork::Testnet, &theirs)
+            .unwrap()
+            .to_json_pretty()
+            .unwrap();
+        let ours = electuary_client::parse_vault(&json, Network::Testnet).unwrap();
+        for i in 0..4 {
+            assert_eq!(ours.addr_hash_at(i), theirs.addr_hash_at(i).unwrap());
+        }
+        assert_eq!(
+            ours.security_code(Network::Testnet),
+            theirs.security_code(SNetwork::Testnet).unwrap()
+        );
+        assert!(electuary_client::parse_vault(&json, Network::Mainnet).is_err());
+        let tampered = json.replacen("\"threshold\": 2", "\"threshold\": 1", 1);
+        assert!(electuary_client::parse_vault(&tampered, Network::Testnet).is_err());
+
+        // Our backup file, read by them.
+        let back = electuary_client::vault::backup_json(&ours, Network::Testnet, 1_700_000_000);
+        let restored = VaultBackupConfig::from_json(&back)
+            .unwrap()
+            .into_validated_vault(SNetwork::Testnet)
+            .unwrap();
+        assert_eq!(restored.id, theirs.id);
+        assert_eq!(restored.cosigners, theirs.cosigners);
+
+        // The vault message, both ways and byte for byte.
+        let session = [0x5a; 8];
+        let msg = theirs
+            .to_final_vault_payload(SNetwork::Testnet, session)
+            .unwrap()
+            .encode()
+            .unwrap();
+        let (net, decoded) = xsl_core::vault::Vault::from_xslms(&msg).unwrap();
+        assert_eq!((net, &decoded), (Network::Testnet, &ours));
+        assert_eq!(ours.to_xslms(Network::Testnet, session), msg);
+    }
+}

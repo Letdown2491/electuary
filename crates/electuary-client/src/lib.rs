@@ -14,13 +14,15 @@ pub mod send;
 pub mod server;
 pub mod state;
 pub mod sync;
+pub mod vault;
 
 pub use bump::{build_bump, FeeBump};
 pub use checkpoints::{release_checkpoints, Checkpoint};
 pub use send::{build_payment, Amount, Payment};
 pub use server::Server;
-pub use state::{Balance, HistoryEntry, WalletState};
+pub use state::{Account, Balance, HistoryEntry, WalletState};
 pub use sync::{alert_concerns, match_batch, sync, BatchMatch, Progress, SyncOptions, SyncReport};
+pub use vault::{add_vault, parse_vault, WalletVault};
 
 /// A wallet error, with a message meant for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -339,6 +339,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "electuary-client"
+version = "0.0.0"
+dependencies = [
+ "electuary-protocol",
+ "hex",
+ "rand_core",
+ "serde",
+ "serde_json",
+ "xsl-core",
+]
+
+[[package]]
+name = "electuary-protocol"
+version = "0.0.0"
+dependencies = [
+ "xsl-core",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -686,6 +705,7 @@ name = "scruple-compat"
 version = "0.0.0"
 dependencies = [
  "bip39",
+ "electuary-client",
  "hex",
  "rand_chacha",
  "rand_core",

@@ -10,6 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::{Parser, Subcommand};
 use electuary_client::checkpoints::{new_wallet_birthday, release_checkpoints};
 use electuary_client::state::{PendingTx, WalletState};
+use electuary_client::vault::backup_json;
+use electuary_client::{add_vault, parse_vault, Account, HistoryEntry};
 use electuary_client::{
     alert_concerns, build_bump, build_payment, match_batch, server, sync, Amount, BatchMatch,
     Error, Progress, Server, SyncOptions,
@@ -118,6 +120,49 @@ enum Command {
     ForgetPending,
     /// Stay connected and report payments as they arrive, confirmed or not. Stop with Ctrl-C.
     Watch,
+    /// Multisig vaults shared with other cosigners, made in this or Scruple's wallet.
+    Vault {
+        #[command(subcommand)]
+        command: VaultCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum VaultCommand {
+    /// Add a vault from a `.scruple-vault.json` backup or a file holding an `xslms1:v:`
+    /// message, as Scruple's wallet exports them. Use - to read it from standard input.
+    Import {
+        /// The file.
+        file: PathBuf,
+    },
+    /// List the wallet's vaults with their balances.
+    List {
+        /// Don't sync first.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Show an unused vault address to receive to.
+    Receive {
+        /// The vault's name or its number in `vault list`.
+        vault: String,
+        /// Don't sync first.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// List a vault's transactions.
+    History {
+        /// The vault's name or its number in `vault list`.
+        vault: String,
+        /// Don't sync first.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Print a vault as a `.scruple-vault.json` backup. It holds no secrets, but keep it with
+    /// your recovery phrase: without it, one cosigner's words can't rebuild the vault.
+    Export {
+        /// The vault's name or its number in `vault list`.
+        vault: String,
+    },
 }
 
 fn fail(msg: impl std::fmt::Display) -> ! {
@@ -404,21 +449,7 @@ async fn main() {
             if !offline {
                 s.sync().await;
             }
-            let history = s.contents.state.history();
-            if history.is_empty() {
-                println!("no transactions yet");
-            }
-            for h in history {
-                let when = h
-                    .height
-                    .map_or("pending".to_string(), |h| format!("block {h}"));
-                let kind = if h.coinbase { " (mined)" } else { "" };
-                println!(
-                    "{when:>14}  {:>20}  {}{kind}",
-                    signed_xsl(h.net),
-                    hex::encode(h.txid)
-                );
-            }
+            print_history(s.contents.state.history());
         }
         Command::Receive { offline, index } => {
             let mut s = Session::open(&cli, network);
@@ -527,6 +558,7 @@ async fn main() {
             println!("forgot {n} pending transactions");
         }
         Command::Watch => watch(Session::open(&cli, network)).await,
+        Command::Vault { command } => vault_command(&cli, network, command).await,
         Command::Bump {
             txid,
             fee_rate,
@@ -684,17 +716,166 @@ fn take_batch(s: &mut Session, batch: &electuary_protocol::MempoolBatch) -> bool
     }
 }
 
-fn print_balance(s: &Session) {
-    let b = s.contents.state.balance().unwrap_or_else(|e| fail(e));
-    println!("spendable: {}", xsl(b.spendable));
+/// The vault a user named, by name or by its number in `vault list`.
+fn pick_vault(s: &Session, which: &str) -> usize {
+    let vaults = &s.contents.state.vaults;
+    if let Ok(n) = which.parse::<usize>() {
+        if (1..=vaults.len()).contains(&n) {
+            return n - 1;
+        }
+    }
+    let found: Vec<usize> = (0..vaults.len())
+        .filter(|&i| vaults[i].vault.name.eq_ignore_ascii_case(which))
+        .collect();
+    match found.as_slice() {
+        [one] => *one,
+        [] => fail(format!("no vault called {which:?}; see `vault list`")),
+        _ => fail(format!(
+            "several vaults are called {which:?}; use the number from `vault list`"
+        )),
+    }
+}
+
+fn describe_vault(s: &Session, v: usize) -> String {
+    let wv = &s.contents.state.vaults[v];
+    let vault = &wv.vault;
+    let role = match wv.me {
+        Some(i) => format!("you are cosigner {:?}", vault.cosigners[i].label),
+        None => "watch-only: this wallet's words aren't one of its cosigners".to_string(),
+    };
+    format!(
+        "{}. {} ({}-of-{}, security code {}): {role}",
+        v + 1,
+        vault.name,
+        vault.threshold,
+        vault.cosigners.len(),
+        vault.security_code(s.network)
+    )
+}
+
+async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
+    let mut s = Session::open(cli, network);
+    match command {
+        VaultCommand::Import { file } => {
+            let text = if file.as_os_str() == "-" {
+                let mut t = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)
+                    .unwrap_or_else(|e| fail(e));
+                t
+            } else {
+                std::fs::read_to_string(file)
+                    .unwrap_or_else(|e| fail(format!("{}: {e}", file.display())))
+            };
+            let vault = parse_vault(&text, network).unwrap_or_else(|e| fail(e));
+            let rescan = s.contents.state.base() > 0;
+            let seed = s.seed();
+            let v = add_vault(&mut s.contents.state, vault, &seed).unwrap_or_else(|e| fail(e));
+            s.save();
+            println!("added {}", describe_vault(&s, v));
+            println!("Check that every cosigner sees the same security code.");
+            if rescan {
+                println!("The vault may be older than this wallet, so the sync starts again from the first block.");
+            }
+            s.sync().await;
+            print_balance(&s);
+        }
+        VaultCommand::List { offline } => {
+            if !offline {
+                s.sync().await;
+            }
+            if s.contents.state.vaults.is_empty() {
+                println!("no vaults; add one with `vault import`");
+            }
+            for v in 0..s.contents.state.vaults.len() {
+                println!("{}", describe_vault(&s, v));
+                print_account(&s, Account::Vault(v), "   ");
+            }
+        }
+        VaultCommand::Receive { vault, offline } => {
+            let v = pick_vault(&s, vault);
+            if !offline {
+                s.sync().await;
+            }
+            let state = &s.contents.state;
+            let index = state
+                .next_unused_in(Account::Vault(v), 0)
+                .unwrap_or_else(|| fail("every address in this vault's pool has been used"));
+            let hash = state.vaults[v].vault.addr_hash_at(index);
+            println!("{}", format_address(s.network, 2, &hash));
+        }
+        VaultCommand::History { vault, offline } => {
+            let v = pick_vault(&s, vault);
+            if !offline {
+                s.sync().await;
+            }
+            print_history(s.contents.state.history_in(Account::Vault(v)));
+        }
+        VaultCommand::Export { vault } => {
+            let v = pick_vault(&s, vault);
+            println!(
+                "{}",
+                backup_json(&s.contents.state.vaults[v].vault, network, now())
+            );
+        }
+    }
+}
+
+fn print_history(history: Vec<HistoryEntry>) {
+    if history.is_empty() {
+        println!("no transactions yet");
+    }
+    for h in history {
+        let when = h
+            .height
+            .map_or("pending".to_string(), |h| format!("block {h}"));
+        let kind = if h.coinbase { " (mined)" } else { "" };
+        println!(
+            "{when:>14}  {:>20}  {}{kind}",
+            signed_xsl(h.net),
+            hex::encode(h.txid)
+        );
+    }
+}
+
+fn print_account(s: &Session, account: Account, indent: &str) {
+    let b = s
+        .contents
+        .state
+        .balance_in(account)
+        .unwrap_or_else(|e| fail(e));
+    println!("{indent}spendable: {}", xsl(b.spendable));
     if b.immature > 0 {
-        println!("immature (mined, not yet spendable): {}", xsl(b.immature));
+        println!(
+            "{indent}immature (mined, not yet spendable): {}",
+            xsl(b.immature)
+        );
     }
     if b.incoming > 0 {
-        println!("incoming, unconfirmed: {}", xsl(b.incoming));
+        println!("{indent}incoming, unconfirmed: {}", xsl(b.incoming));
     }
     if b.outgoing > 0 {
-        println!("outgoing, unconfirmed: {}", xsl(b.outgoing));
+        println!("{indent}outgoing, unconfirmed: {}", xsl(b.outgoing));
+    }
+}
+
+fn print_balance(s: &Session) {
+    print_account(s, Account::Wallet, "");
+    for (v, wv) in s.contents.state.vaults.iter().enumerate() {
+        let b = s
+            .contents
+            .state
+            .balance_in(Account::Vault(v))
+            .unwrap_or_else(|e| fail(e));
+        println!(
+            "vault {}: {} spendable{}",
+            wv.vault.name,
+            xsl(b.spendable),
+            if b.incoming > 0 {
+                format!(", {} incoming", xsl(b.incoming))
+            } else {
+                String::new()
+            }
+        );
     }
 }
 

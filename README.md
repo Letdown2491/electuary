@@ -53,6 +53,8 @@ target/release/electuary-wallet watch
 
 A new wallet records a birthday, shown with its recovery phrase. Restoring with `--birthday <block>` starts near it instead of at the first block, using checkpoints built into each release; without it, nothing is missed, but the restore takes longer.
 
+Multisig vaults made in Scruple's wallet can be added with `electuary-wallet vault import <file>`, from the vault's `.scruple-vault.json` backup or a file holding its `xslms1:v:` message. `vault list`, `vault receive` and `vault history` then work like their single-key versions, and `balance` shows each vault on its own line.
+
 `watch` stays connected to the server's live stream and prints your balance whenever it changes, including payments that haven't confirmed yet.
 
 The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. Give `--server` more than once to compare servers run by different people; with one server, the wallet can't tell whether it lies.
@@ -64,7 +66,7 @@ The server listens on localhost only. To let other people's wallets use it, foll
 ### What this version leaves out
 
 - **Raw double-spend proofs.** The node only reports which transactions conflict, so wallets get an alert rather than a proof they can check. Fee bumps reach the stream only when they're submitted through the same server.
-- **Multisig vaults.** Only single-key addresses can be spent.
+- **Spending from multisig vaults.** The wallet can import a vault made in Scruple's wallet, watch its balance and give out its addresses, but cosigning a payment from it comes in a later release.
 
 ## Testing
 

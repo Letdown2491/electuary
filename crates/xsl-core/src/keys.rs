@@ -43,18 +43,43 @@ impl MasterSeed {
         Zeroizing::new(*hasher.finalize().as_bytes())
     }
 
+    /// The keygen seed for multisig vault key `index` of HD `account`: Scruple's
+    /// `BLAKE3("scruple-ms-hd-v1" || seed || u32_le(account) || u32_le(index))`, except that
+    /// account 0 index 0 is the ordinary key 0.
+    pub fn vault_child_seed(&self, account: u32, index: u32) -> Zeroizing<[u8; 32]> {
+        if account == 0 && index == 0 {
+            return self.child_seed(0);
+        }
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"scruple-ms-hd-v1");
+        hasher.update(&*self.0);
+        hasher.update(&account.to_le_bytes());
+        hasher.update(&index.to_le_bytes());
+        Zeroizing::new(*hasher.finalize().as_bytes())
+    }
+
+    /// This seed's key pair for multisig vault key `index` of HD `account`. As slow as
+    /// [`MasterSeed::key_at`].
+    pub fn vault_key_at(&self, account: u32, index: u32) -> KeyPair {
+        keypair_from_seed(&self.vault_child_seed(account, index))
+    }
+
     /// The key pair at HD index `index`. This runs SQIsign key generation, which takes tens of
     /// milliseconds, so callers should cache public keys.
     pub fn key_at(&self, index: u32) -> KeyPair {
-        let mut rng = ChaCha20Rng::from_seed(*self.child_seed(index));
-        let (pk, sk) = sqisign_rs::generate::<Level1>(&mut rng);
-        let pubkey: [u8; PK_LEN] = pk
-            .to_bytes()
-            .as_slice()
-            .try_into()
-            .expect("Level 1 public keys are 83 bytes");
-        KeyPair { pubkey, sk }
+        keypair_from_seed(&self.child_seed(index))
     }
+}
+
+fn keypair_from_seed(seed: &[u8; 32]) -> KeyPair {
+    let mut rng = ChaCha20Rng::from_seed(*seed);
+    let (pk, sk) = sqisign_rs::generate::<Level1>(&mut rng);
+    let pubkey: [u8; PK_LEN] = pk
+        .to_bytes()
+        .as_slice()
+        .try_into()
+        .expect("Level 1 public keys are 83 bytes");
+    KeyPair { pubkey, sk }
 }
 
 /// Make a new 24-word phrase from 32 bytes of entropy.
