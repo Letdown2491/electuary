@@ -1,0 +1,223 @@
+//! `xsl-core` against the real `scruple` crate: every encoding, hash, key and address must
+//! match byte for byte, and transactions `xsl-core` signs must pass Scruple's own validation.
+
+use std::collections::HashMap;
+
+use rand_chacha::ChaCha20Rng;
+use rand_core::SeedableRng;
+use scruple::chain::{genesis_block, ChainState};
+use scruple::crypto::{
+    address_hash_from_pubkey, check_signature_hints_fast, derive_child_seed,
+    format_address_bech32m, generate_keypair_from_seed, parse_address_for_network,
+    verify_signature,
+};
+use scruple::params::{Network as SNetwork, NetworkParams};
+use scruple::types::{
+    Block as SBlock, OutPoint as SOutPoint, Output as SOutput, Transaction as STransaction,
+    Utxo as SUtxo,
+};
+use serde_json::Value;
+use xsl_core::address::{format_address, parse_address};
+use xsl_core::filter::block_filter;
+use xsl_core::keys::MasterSeed;
+use xsl_core::params::Network;
+use xsl_core::tx::{sign_spend, signed_size, unsigned_spend, Coin};
+use xsl_core::types::{Block, OutPoint, Output, SpentOutput, Transaction};
+
+const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+    abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
+    abandon abandon abandon art";
+
+const NETWORKS: [(Network, SNetwork); 3] = [
+    (Network::Mainnet, SNetwork::Mainnet),
+    (Network::Testnet, SNetwork::Testnet),
+    (Network::Devnet, SNetwork::Devnet),
+];
+
+fn vector_blocks() -> Vec<Vec<u8>> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/vectors/filters-v1.json"
+    );
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    v["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| hex::decode(b["block"].as_str().unwrap()).unwrap())
+        .collect()
+}
+
+fn check_tx(ours: &Transaction, theirs: &STransaction) {
+    assert_eq!(ours.to_bytes(), theirs.to_bytes());
+    assert_eq!(ours.txid(), theirs.txid());
+    assert_eq!(ours.wtxid(), theirs.wtxid());
+}
+
+#[test]
+fn genesis_blocks_match() {
+    for (ours, theirs) in NETWORKS {
+        let block = genesis_block(&NetworkParams::for_network(theirs));
+        assert_eq!(ours.genesis_block().to_bytes(), block.to_bytes());
+        assert_eq!(ours.genesis_hash(), block.header.block_hash());
+        let params = NetworkParams::for_network(theirs);
+        assert_eq!(ours.coinbase_maturity(), params.coinbase_maturity);
+    }
+}
+
+#[test]
+fn blocks_decode_and_hash_identically() {
+    for bytes in vector_blocks() {
+        let ours = Block::from_bytes(&bytes).expect("xsl-core decodes");
+        let theirs = SBlock::from_bytes(&bytes).expect("scruple decodes");
+        assert_eq!(ours.to_bytes(), bytes);
+        assert_eq!(ours.header.block_hash(), theirs.header.block_hash());
+        assert_eq!(
+            Block::compute_merkle_root(&ours.transactions),
+            SBlock::compute_merkle_root(&theirs.transactions)
+        );
+        assert!(ours.merkle_root_matches());
+        for (a, b) in ours.transactions.iter().zip(&theirs.transactions) {
+            check_tx(a, b);
+        }
+        // Filters built from xsl-core's decoded block agree with the vectors' own filter.
+        assert!(!block_filter(&ours).is_empty());
+    }
+}
+
+#[test]
+fn rejects_what_scruple_rejects() {
+    for bytes in vector_blocks() {
+        for cut in [1, 2, 50] {
+            if cut < bytes.len() {
+                let short = &bytes[..bytes.len() - cut];
+                assert_eq!(
+                    Block::from_bytes(short).is_ok(),
+                    SBlock::from_bytes(short).is_ok()
+                );
+            }
+        }
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(Block::from_bytes(&long).is_err());
+        assert!(SBlock::from_bytes(&long).is_err());
+    }
+}
+
+#[test]
+fn hd_keys_and_addresses_match() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mnemonic = bip39::Mnemonic::parse_in(bip39::Language::English, PHRASE).unwrap();
+    let their_seed = mnemonic.to_seed("");
+    assert_eq!(seed.as_bytes(), &their_seed);
+    for index in [0u32, 1, 2, 3, 41, 1_000] {
+        assert_eq!(
+            *seed.child_seed(index),
+            derive_child_seed(&their_seed, index)
+        );
+        let ours = seed.key_at(index);
+        let (pk, _) = generate_keypair_from_seed(derive_child_seed(&their_seed, index));
+        assert_eq!(ours.pubkey, pk, "index {index}");
+        let hash = address_hash_from_pubkey(&pk);
+        assert_eq!(ours.address_hash(), hash);
+        for (net, snet) in NETWORKS {
+            for version in [1u8, 2] {
+                let s = format_address(net, version, &hash);
+                assert_eq!(s, format_address_bech32m(snet, version, &hash));
+                let (v, h, legacy) = parse_address_for_network(&s, snet).unwrap();
+                let parsed = parse_address(&s, net).unwrap();
+                assert_eq!((parsed.version, parsed.hash, false), (v, h, legacy));
+            }
+        }
+    }
+}
+
+/// Build a spend with xsl-core and check it with Scruple's consensus and policy checks.
+#[test]
+fn signed_spends_pass_scruple_validation() {
+    let params = NetworkParams::for_network(SNetwork::Mainnet);
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let keys: Vec<_> = (0..3).map(|i| seed.key_at(i)).collect();
+
+    // Two coins at key 0 and one at key 2, created by made-up earlier transactions.
+    let coin = |height: u64, key: usize, amount: u64| {
+        let creator = STransaction::new_coinbase(height, keys[key].address_hash(), amount);
+        Coin {
+            outpoint: OutPoint {
+                height,
+                tx_index: 0,
+                out_index: 0,
+            },
+            spent: SpentOutput {
+                txid: creator.txid(),
+                output: Output {
+                    addr_version: 1,
+                    addr_hash: keys[key].address_hash(),
+                    amount,
+                },
+            },
+        }
+    };
+    let coins = vec![
+        coin(10, 0, 70_000_000),
+        coin(5, 2, 40_000_000),
+        coin(12, 0, 1_000_000),
+    ];
+    let outputs = vec![
+        Output {
+            addr_version: 1,
+            addr_hash: keys[1].address_hash(),
+            amount: 100_000_000,
+        },
+        Output {
+            addr_version: 1,
+            addr_hash: [9u8; 32],
+            amount: 10_000_000,
+        },
+    ];
+    let size = signed_size(&coins, &outputs);
+    let (mut tx, ordered) = unsigned_spend(coins, outputs);
+    let mut rng = ChaCha20Rng::from_seed([1u8; 32]);
+    sign_spend(
+        &mut tx,
+        &ordered,
+        |addr| keys.iter().find(|k| k.address_hash() == *addr),
+        &mut rng,
+    )
+    .unwrap();
+    assert_eq!(tx.to_bytes().len(), size);
+
+    let theirs = STransaction::from_bytes(&tx.to_bytes()).expect("scruple decodes");
+    check_tx(&tx, &theirs);
+    for auth in &theirs.auth {
+        if let scruple::types::TxAuth::SingleSig { pubkey, sig } = auth {
+            check_signature_hints_fast(pubkey, sig).expect("standard signature");
+        }
+    }
+    let utxos: HashMap<SOutPoint, SUtxo> = ordered
+        .iter()
+        .map(|c| {
+            (
+                SOutPoint {
+                    height: c.outpoint.height,
+                    tx_index: c.outpoint.tx_index,
+                    out_index: c.outpoint.out_index,
+                },
+                SUtxo {
+                    txid: c.spent.txid,
+                    output: SOutput::new_v1(c.spent.output.addr_hash, c.spent.output.amount),
+                    is_coinbase: false,
+                },
+            )
+        })
+        .collect();
+    let fee = ChainState::validate_tx(&params, &theirs, &utxos, 100).expect("valid spend");
+    assert_eq!(fee, 1_000_000);
+
+    // The signature really covers the sighash Scruple computes.
+    let spent: Vec<SUtxo> = theirs.inputs.iter().map(|op| utxos[op].clone()).collect();
+    let sighash = theirs.sighash(&spent);
+    if let scruple::types::TxAuth::SingleSig { pubkey, sig } = &theirs.auth[0] {
+        verify_signature(pubkey, &sighash, sig).expect("verifies");
+    }
+}

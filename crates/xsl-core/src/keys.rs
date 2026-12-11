@@ -1,0 +1,95 @@
+//! HD keys and signing, matching Scruple's wallet.
+//!
+//! A wallet's 24 words give a 64-byte BIP39 seed (empty passphrase). Key `i` comes from feeding
+//! `BLAKE3("scruple-hd-v1" || seed || u32_le(i))` into a ChaCha20 RNG and running SQIsign key
+//! generation with it. Even indices are receive addresses and odd indices are change.
+
+use bip39::{Language, Mnemonic};
+use rand_chacha::ChaCha20Rng;
+use rand_core::{CryptoRng, RngCore, SeedableRng};
+use sqisign_rs::{Level1, SigningKey};
+use zeroize::Zeroizing;
+
+use crate::types::{address_hash_v1, PK_LEN, SIG_LEN};
+use crate::Hash32;
+
+/// A wallet's 64-byte master seed.
+pub struct MasterSeed(Zeroizing<[u8; 64]>);
+
+impl MasterSeed {
+    /// Derive the master seed from a BIP39 phrase, as Scruple does (English, no passphrase).
+    pub fn from_phrase(phrase: &str) -> Result<Self, String> {
+        let mnemonic = Mnemonic::parse_in(Language::English, phrase.trim())
+            .map_err(|e| format!("invalid recovery phrase: {e}"))?;
+        Ok(Self(Zeroizing::new(mnemonic.to_seed(""))))
+    }
+
+    /// Wrap raw seed bytes.
+    pub fn from_bytes(bytes: [u8; 64]) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
+    /// The raw seed bytes.
+    pub fn as_bytes(&self) -> &[u8; 64] {
+        &self.0
+    }
+
+    /// The keygen seed for HD index `index`.
+    pub fn child_seed(&self, index: u32) -> Zeroizing<[u8; 32]> {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"scruple-hd-v1");
+        hasher.update(&*self.0);
+        hasher.update(&index.to_le_bytes());
+        Zeroizing::new(*hasher.finalize().as_bytes())
+    }
+
+    /// The key pair at HD index `index`. This runs SQIsign key generation, which takes tens of
+    /// milliseconds, so callers should cache public keys.
+    pub fn key_at(&self, index: u32) -> KeyPair {
+        let mut rng = ChaCha20Rng::from_seed(*self.child_seed(index));
+        let (pk, sk) = sqisign_rs::generate::<Level1>(&mut rng);
+        let pubkey: [u8; PK_LEN] = pk
+            .to_bytes()
+            .as_slice()
+            .try_into()
+            .expect("Level 1 public keys are 83 bytes");
+        KeyPair { pubkey, sk }
+    }
+}
+
+/// Make a new 24-word phrase from 32 bytes of entropy.
+pub fn phrase_from_entropy(entropy: &[u8; 32]) -> String {
+    Mnemonic::from_entropy(entropy)
+        .expect("32 bytes is valid BIP39 entropy")
+        .to_string()
+}
+
+/// A signing key and its public key.
+pub struct KeyPair {
+    /// The 83-byte public key.
+    pub pubkey: [u8; PK_LEN],
+    sk: SigningKey<Level1>,
+}
+
+impl KeyPair {
+    /// The v1 address hash of this key.
+    pub fn address_hash(&self) -> Hash32 {
+        address_hash_v1(&self.pubkey)
+    }
+
+    /// Sign `msg` as Scruple's wallet does, returning the 176-byte compressed signature.
+    pub fn sign(
+        &self,
+        msg: &[u8],
+        rng: &mut (impl RngCore + CryptoRng),
+    ) -> Result<[u8; SIG_LEN], String> {
+        for _ in 0..16 {
+            if let Ok(sig) = self.sk.sign(msg, rng) {
+                if let Ok(bytes) = <[u8; SIG_LEN]>::try_from(sig.compress().to_bytes().as_slice()) {
+                    return Ok(bytes);
+                }
+            }
+        }
+        Err("SQIsign signing failed 16 times in a row".into())
+    }
+}

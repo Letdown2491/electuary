@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# End-to-end test on a throwaway devnet: a real Scruple node, an Electuary server, and light
+# wallets that mine, send, receive and restore. Balances are checked against the node's own UTXO
+# set. Needs a Rust toolchain, cmake, a C++ compiler (for RandomX), curl and jq.
+#
+#   tools/devnet-e2e.sh
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SCRUPLE_TAG=v0.0.6
+WORK=$(mktemp -d)
+BIN="$ROOT/target/devnet-bin"
+PIDS=()
+cleanup() {
+    for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
+    if [ "${KEEP:-0}" = 1 ]; then echo "logs kept in $WORK"; else rm -rf "$WORK"; fi
+}
+trap cleanup EXIT
+
+step() { printf '\n== %s\n' "$*"; }
+die() { echo "FAIL: $*" >&2; echo "--- server log"; tail -20 "$WORK/server.log"; echo "--- node log"; tail -20 "$WORK/node.log"; KEEP=1; exit 1; }
+
+step "building scruple $SCRUPLE_TAG, the electuary server and the wallet"
+if [ ! -x "$BIN/bin/scruple" ]; then
+    cargo install --quiet --locked --git https://github.com/scruple-money/scruple --tag "$SCRUPLE_TAG" --root "$BIN" scruple
+fi
+cargo build --quiet --release --locked -p electuary-server -p electuary-wallet
+E="$ROOT/target/release"
+
+step "starting a devnet node and the electuary server"
+"$BIN/bin/scruple" node --network devnet --data-dir "$WORK/node" --no-listen >"$WORK/node.log" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 60); do [ -s "$WORK/node/.cookie" ] && break; sleep 0.5; done
+[ -s "$WORK/node/.cookie" ] || die "the node didn't start"
+rpc() {
+    curl -sf -X POST -H "X-Scruple-Cookie: $(cat "$WORK/node/.cookie")" \
+        -d "{\"method\":\"$1\",\"params\":$2}" http://127.0.0.1:18332/
+}
+"$E/electuary" --network devnet --rpc-cookie "$WORK/node/.cookie" --listen 127.0.0.1:8750 >"$WORK/server.log" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 60); do curl -sf http://127.0.0.1:8750/v0/info >/dev/null && break; sleep 0.5; done
+curl -sf http://127.0.0.1:8750/v0/info >/dev/null || die "the server didn't start"
+
+export ELECTUARY_PASSWORD=devnet-test-password
+W() { "$E/electuary-wallet" --network devnet --wallet "$WORK/$1.wallet" "${@:2}"; }
+PHRASE_A="abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art"
+PHRASE_B="legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title"
+PHRASE_C="letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless"
+
+mine() {
+    rpc mine "{\"address\":\"$1\",\"blocks\":$2}" | jq -e '.ok' >/dev/null || die "mining failed"
+    local want
+    want=$(rpc info '{}' | jq '.result.height')
+    for _ in $(seq 60); do
+        [ "$(curl -sf http://127.0.0.1:8750/v0/info | jq '.height')" = "$want" ] && return
+        sleep 0.5
+    done
+    die "the server didn't reach height $want"
+}
+spendable() { W "$1" balance 2>/dev/null | sed -n 's/^spendable: \(.*\) XSL$/\1/p'; }
+# Sum of the wallet's mature unspent outputs according to the node itself, in XSL.
+node_balance() {
+    local hashes
+    hashes=$(W "$1" addresses | awk '{print "\"" $3 "\""}' | paste -sd, -)
+    rpc utxos "{\"addr_hashes\":[$hashes]}" | jq '[.result[] | select(.mature) | .utxo.output.amount] | add // 0 | . / 100000000'
+}
+expect() { [ "$1" = "$2" ] || die "$3: got $1, expected $2"; echo "ok: $3 = $2"; }
+same_as_node() {
+    local wallet node
+    wallet=$(spendable "$1")
+    node=$(node_balance "$1")
+    [ "$(jq -n "$wallet == $node")" = true ] || die "$1's balance $wallet doesn't match the node's $node"
+    echo "ok: wallet $1 matches the node ($node XSL)"
+}
+
+step "restoring three wallets"
+for w in a b c; do
+    var="PHRASE_${w^^}"
+    echo "${!var}" | W "$w" restore --server http://127.0.0.1:8750 >/dev/null 2>&1 || die "restore $w failed"
+done
+A0=$(W a receive --offline)
+A38=$(W a receive --offline --index 38)
+C0=$(W c receive --offline)
+
+step "mining to wallet A, including the last address of its first gap window"
+mine "$A0" 4
+mine "$A38" 2
+W a sync >/dev/null 2>&1
+A60=$(W a receive --offline --index 60) || die "the gap window didn't grow past index 38"
+mine "$A60" 2
+mine "$C0" 3
+expect "$(spendable a)" 8 "A's spendable balance"
+same_as_node a
+
+step "A pays B 1.5 XSL"
+B0=$(W b receive)
+W a send "$B0" 1.5 --yes >/dev/null 2>&1 || die "A's send failed"
+W a balance --offline | grep -q '^pending:' || die "A doesn't show its pending send"
+mine "$C0" 1
+expect "$(spendable b)" 1.5 "B's balance"
+same_as_node a
+W a balance | grep -q '^pending:' && die "A's send is still pending after it confirmed"
+
+step "B pays 0.5 XSL back, then empties itself to C"
+W b send "$(W a receive)" 0.5 --yes >/dev/null 2>&1 || die "B's send failed"
+mine "$C0" 1
+same_as_node a
+same_as_node b
+W b send "$C0" all --yes >/dev/null 2>&1 || die "B's send-all failed"
+mine "$C0" 1
+expect "$(spendable b)" 0 "B's balance after sending everything"
+same_as_node c
+
+step "restoring A from its phrase finds the same balance"
+echo "$PHRASE_A" | W a2 restore --server http://127.0.0.1:8750 >/dev/null 2>&1 || die "second restore failed"
+expect "$(spendable a2)" "$(spendable a)" "restored A's balance"
+W a2 history --offline | grep -q 'pending' && die "restored wallet shows a pending tx"
+
+step "checking the server never saw an address"
+for addr in "$A0" "$A38" "$A60" "$B0" "$C0"; do
+    grep -q "$addr" "$WORK/server.log" && die "the server logged $addr"
+done
+echo "ok: no addresses in the server log"
+
+printf '\nAll devnet checks passed.\n'

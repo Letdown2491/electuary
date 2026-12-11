@@ -1,0 +1,515 @@
+//! `electuary-wallet`: a command-line Scruple light wallet that syncs through Electuary servers.
+
+mod http;
+mod store;
+
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use clap::{Parser, Subcommand};
+use electuary_client::state::{PendingTx, WalletState};
+use electuary_client::{build_payment, sync, Amount, Progress, Server, SyncOptions};
+use rand_core::{OsRng, RngCore};
+use xsl_core::address::{format_address, parse_address};
+use xsl_core::keys::{phrase_from_entropy, MasterSeed};
+use xsl_core::params::{Network, GRAINS_PER_XSL};
+
+use crate::http::HttpServer;
+use crate::store::Contents;
+
+/// A private Scruple light wallet. It never tells servers which addresses it owns.
+#[derive(Parser)]
+#[command(version)]
+struct Cli {
+    /// Network: mainnet, testnet or devnet.
+    #[arg(long, global = true, default_value = "mainnet")]
+    network: String,
+    /// Wallet file (default: <data dir>/electuary/<network>.wallet).
+    #[arg(long, global = true)]
+    wallet: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Make a new wallet with a fresh 24-word recovery phrase.
+    Create {
+        /// Electuary server URL. Give two or more run by different people.
+        #[arg(long = "server", required = true)]
+        servers: Vec<String>,
+    },
+    /// Restore a wallet from its recovery phrase (the same 24 words as the Scruple wallet).
+    Restore {
+        /// Electuary server URL. Give two or more run by different people.
+        #[arg(long = "server", required = true)]
+        servers: Vec<String>,
+    },
+    /// Download new blocks' filters and find the wallet's transactions.
+    Sync,
+    /// Show the balance.
+    Balance {
+        /// Don't sync first.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// List the wallet's transactions.
+    History {
+        /// Don't sync first.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Show an unused address to receive to.
+    Receive {
+        /// Don't sync first.
+        #[arg(long)]
+        offline: bool,
+        /// Show the address at this HD index instead (even indices receive, odd are change).
+        #[arg(long)]
+        index: Option<u32>,
+    },
+    /// List every derived address with its HD index and address hash.
+    Addresses,
+    /// Send XSL.
+    Send {
+        /// Recipient address.
+        address: String,
+        /// Amount in XSL (for example 1.5), or "all" to empty the wallet.
+        amount: String,
+        /// Fee rate in grains per byte.
+        #[arg(long, default_value_t = 1)]
+        fee_rate: u64,
+        /// Don't ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show or replace the server list.
+    Servers {
+        /// Replace the list with these URLs.
+        #[arg(long = "set")]
+        set: Vec<String>,
+    },
+    /// Forget sent transactions that haven't confirmed, so their coins can be spent again.
+    ForgetPending,
+}
+
+fn fail(msg: impl std::fmt::Display) -> ! {
+    eprintln!("error: {msg}");
+    std::process::exit(1);
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn xsl(grains: u64) -> String {
+    let whole = grains / GRAINS_PER_XSL;
+    let frac = grains % GRAINS_PER_XSL;
+    if frac == 0 {
+        format!("{whole} XSL")
+    } else {
+        let f = format!("{frac:08}");
+        format!("{whole}.{} XSL", f.trim_end_matches('0'))
+    }
+}
+
+fn signed_xsl(net: i128) -> String {
+    let sign = if net < 0 { "-" } else { "+" };
+    format!("{sign}{}", xsl(net.unsigned_abs() as u64))
+}
+
+fn parse_xsl(s: &str) -> Result<u64, String> {
+    let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
+    if whole.is_empty() && frac.is_empty()
+        || frac.len() > 8
+        || !whole
+            .bytes()
+            .chain(frac.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return Err(format!(
+            "{s:?} isn't an amount in XSL (up to 8 decimal places)"
+        ));
+    }
+    let whole: u64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().map_err(|_| "amount too large")?
+    };
+    let frac: u64 = format!("{frac:0<8}").parse().map_err(|_| "bad amount")?;
+    whole
+        .checked_mul(GRAINS_PER_XSL)
+        .and_then(|g| g.checked_add(frac))
+        .ok_or_else(|| "amount too large".to_string())
+}
+
+fn password(confirm: bool) -> String {
+    if let Ok(p) = std::env::var("ELECTUARY_PASSWORD") {
+        return p;
+    }
+    let p = rpassword::prompt_password("Wallet password: ").unwrap_or_else(|e| fail(e));
+    if confirm {
+        if p.len() < 8 {
+            fail("use a password of at least 8 characters");
+        }
+        let again = rpassword::prompt_password("Repeat password: ").unwrap_or_else(|e| fail(e));
+        if again != p {
+            fail("the passwords don't match");
+        }
+    }
+    p
+}
+
+fn ask(question: &str) -> bool {
+    eprint!("{question} [y/N] ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut line);
+    matches!(line.trim(), "y" | "Y" | "yes")
+}
+
+fn show_progress(p: Progress) {
+    match p {
+        Progress::Servers => eprintln!("checking servers..."),
+        Progress::Headers { done, total } if done == 0 || done % 10_000 == 0 => {
+            eprintln!("headers: {done}/{total}")
+        }
+        Progress::Filters { done, total } if done % 10_000 == 0 => {
+            eprintln!("filters: {done}/{total}")
+        }
+        Progress::Keys { done: 0, total } => {
+            eprintln!("deriving {total} addresses...")
+        }
+        Progress::Blocks { done: 0, total } => {
+            eprintln!("downloading {total} blocks (matches plus decoys)...")
+        }
+        _ => {}
+    }
+}
+
+struct Session {
+    path: PathBuf,
+    password: String,
+    contents: Contents,
+    network: Network,
+}
+
+impl Session {
+    fn open(cli: &Cli, network: Network) -> Self {
+        let path = wallet_path(cli, network);
+        if !path.exists() {
+            fail(format!(
+                "no wallet at {}; run `electuary-wallet create` or `restore` first",
+                path.display()
+            ));
+        }
+        let password = password(false);
+        let contents = store::load(&path, &password).unwrap_or_else(|e| fail(e));
+        if contents.state.network != network.name() {
+            fail(format!(
+                "{} is a {} wallet",
+                path.display(),
+                contents.state.network
+            ));
+        }
+        Self {
+            path,
+            password,
+            contents,
+            network,
+        }
+    }
+
+    fn save(&self) {
+        store::save(&self.path, &self.password, &self.contents).unwrap_or_else(|e| fail(e));
+    }
+
+    fn seed(&self) -> MasterSeed {
+        MasterSeed::from_phrase(&self.contents.phrase).unwrap_or_else(|e| fail(e))
+    }
+
+    fn servers(&self) -> Vec<HttpServer> {
+        self.contents
+            .servers
+            .iter()
+            .map(|u| HttpServer::new(u))
+            .collect()
+    }
+
+    /// Sync and save. The state changes only if the whole sync succeeds.
+    async fn sync(&mut self) {
+        let mut state: WalletState = self.contents.state.clone();
+        let opts = SyncOptions {
+            now: now(),
+            decoys_per_match: 1,
+        };
+        let report = sync(
+            &mut state,
+            &self.seed(),
+            &self.servers(),
+            &opts,
+            &mut OsRng,
+            show_progress,
+        )
+        .await
+        .unwrap_or_else(|e| fail(e));
+        for w in &report.warnings {
+            eprintln!("warning: {w}");
+        }
+        if report.reorged_blocks > 0 {
+            eprintln!("note: a reorg replaced {} blocks", report.reorged_blocks);
+        }
+        eprintln!(
+            "synced to block {} ({} matching blocks, {} decoys, {} new transactions)",
+            report.tip_height, report.matched_blocks, report.decoy_blocks, report.new_txs
+        );
+        self.contents.state = state;
+        self.save();
+    }
+}
+
+fn wallet_path(cli: &Cli, network: Network) -> PathBuf {
+    cli.wallet.clone().unwrap_or_else(|| {
+        dirs::data_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("electuary")
+            .join(format!("{}.wallet", network.name()))
+    })
+}
+
+fn new_wallet(cli: &Cli, network: Network, phrase: String, servers: Vec<String>) -> Session {
+    let path = wallet_path(cli, network);
+    if path.exists() {
+        fail(format!(
+            "{} already exists; move it away first",
+            path.display()
+        ));
+    }
+    MasterSeed::from_phrase(&phrase).unwrap_or_else(|e| fail(e));
+    let password = password(true);
+    let session = Session {
+        path,
+        password,
+        contents: Contents {
+            phrase,
+            servers,
+            state: WalletState::new(network),
+        },
+        network,
+    };
+    session.save();
+    eprintln!("wallet saved to {}", session.path.display());
+    session
+}
+
+#[tokio::main]
+async fn main() {
+    let cli = Cli::parse();
+    let network = Network::from_name(&cli.network)
+        .unwrap_or_else(|| fail(format!("unknown network {:?}", cli.network)));
+
+    match &cli.command {
+        Command::Create { servers } => {
+            let mut entropy = [0u8; 32];
+            OsRng.fill_bytes(&mut entropy);
+            let phrase = phrase_from_entropy(&entropy);
+            println!("Your recovery phrase. Write it down and keep it offline; anyone with it can spend your coins:\n\n{phrase}\n");
+            let mut s = new_wallet(&cli, network, phrase, servers.clone());
+            s.sync().await;
+        }
+        Command::Restore { servers } => {
+            let phrase = if std::io::stdin().is_terminal() {
+                rpassword::prompt_password("Recovery phrase (input hidden): ")
+                    .unwrap_or_else(|e| fail(e))
+            } else {
+                let mut line = String::new();
+                std::io::stdin()
+                    .lock()
+                    .read_line(&mut line)
+                    .unwrap_or_else(|e| fail(e));
+                line
+            };
+            let phrase = phrase
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase();
+            let mut s = new_wallet(&cli, network, phrase, servers.clone());
+            s.sync().await;
+            print_balance(&s);
+        }
+        Command::Sync => Session::open(&cli, network).sync().await,
+        Command::Balance { offline } => {
+            let mut s = Session::open(&cli, network);
+            if !offline {
+                s.sync().await;
+            }
+            print_balance(&s);
+        }
+        Command::History { offline } => {
+            let mut s = Session::open(&cli, network);
+            if !offline {
+                s.sync().await;
+            }
+            let history = s.contents.state.history();
+            if history.is_empty() {
+                println!("no transactions yet");
+            }
+            for h in history {
+                let when = h
+                    .height
+                    .map_or("pending".to_string(), |h| format!("block {h}"));
+                let kind = if h.coinbase { " (mined)" } else { "" };
+                println!(
+                    "{when:>14}  {:>20}  {}{kind}",
+                    signed_xsl(h.net),
+                    hex::encode(h.txid)
+                );
+            }
+        }
+        Command::Receive { offline, index } => {
+            let mut s = Session::open(&cli, network);
+            if !offline {
+                s.sync().await;
+            }
+            let index = index.unwrap_or_else(|| s.contents.state.next_unused(0));
+            let key = s
+                .contents
+                .state
+                .keys
+                .iter()
+                .find(|k| k.index == index)
+                .unwrap_or_else(|| fail("no receive address derived yet; run sync"));
+            println!("{}", format_address(s.network, 1, &key.addr_hash()));
+        }
+        Command::Send {
+            address,
+            amount,
+            fee_rate,
+            yes,
+        } => {
+            let to = parse_address(address, network).unwrap_or_else(|e| fail(e));
+            let amount = if amount == "all" {
+                Amount::All
+            } else {
+                Amount::Exact(parse_xsl(amount).unwrap_or_else(|e| fail(e)))
+            };
+            let mut s = Session::open(&cli, network);
+            s.sync().await;
+            let payment = build_payment(
+                &s.contents.state,
+                &s.seed(),
+                &to,
+                amount,
+                *fee_rate,
+                &mut OsRng,
+            )
+            .unwrap_or_else(|e| fail(e));
+            let raw = payment.tx.to_bytes();
+            println!(
+                "Send {} to {}\nFee {} ({} bytes), change {}",
+                xsl(payment.amount),
+                format_address(network, to.version, &to.hash),
+                xsl(payment.fee),
+                raw.len(),
+                xsl(payment.change)
+            );
+            if !yes && !ask("Send it?") {
+                fail("cancelled");
+            }
+            let mut accepted = Vec::new();
+            for server in s.servers() {
+                match server.submit_tx(&raw).await {
+                    Ok(_) => accepted.push(server.label()),
+                    Err(e) => eprintln!("warning: {e}"),
+                }
+            }
+            if accepted.is_empty() {
+                fail("no server accepted the transaction; nothing was sent");
+            }
+            s.contents.state.pending.push(PendingTx {
+                raw,
+                sent_at: now(),
+            });
+            s.save();
+            println!(
+                "sent: txid {} (accepted by {})",
+                hex::encode(payment.tx.txid()),
+                accepted.join(", ")
+            );
+        }
+        Command::Addresses => {
+            let s = Session::open(&cli, network);
+            let used = s.contents.state.used_indices();
+            for k in &s.contents.state.keys {
+                let hash = k.addr_hash();
+                println!(
+                    "{:>5}  {}  {}  {}",
+                    k.index,
+                    if used.contains(&k.index) {
+                        "used  "
+                    } else {
+                        "unused"
+                    },
+                    hex::encode(hash),
+                    format_address(network, 1, &hash)
+                );
+            }
+        }
+        Command::Servers { set } => {
+            let mut s = Session::open(&cli, network);
+            if !set.is_empty() {
+                s.contents.servers = set.clone();
+                s.save();
+            }
+            for url in &s.contents.servers {
+                println!("{url}");
+            }
+        }
+        Command::ForgetPending => {
+            let mut s = Session::open(&cli, network);
+            let n = s.contents.state.pending.len();
+            s.contents.state.pending.clear();
+            s.save();
+            println!("forgot {n} pending transactions");
+        }
+    }
+}
+
+fn print_balance(s: &Session) {
+    let b = s.contents.state.balance().unwrap_or_else(|e| fail(e));
+    println!("spendable: {}", xsl(b.spendable));
+    if b.immature > 0 {
+        println!("immature (mined, not yet spendable): {}", xsl(b.immature));
+    }
+    if b.outgoing > 0 || b.incoming > 0 {
+        println!(
+            "pending: {} out, {} change back",
+            xsl(b.outgoing),
+            xsl(b.incoming)
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_parse_exactly() {
+        assert_eq!(parse_xsl("1"), Ok(100_000_000));
+        assert_eq!(parse_xsl("1.5"), Ok(150_000_000));
+        assert_eq!(parse_xsl("0.00000001"), Ok(1));
+        assert_eq!(parse_xsl(".25"), Ok(25_000_000));
+        assert!(parse_xsl("0.000000001").is_err());
+        assert!(parse_xsl("1,5").is_err());
+        assert!(parse_xsl("").is_err());
+        assert!(parse_xsl("-1").is_err());
+        assert_eq!(xsl(150_000_000), "1.5 XSL");
+        assert_eq!(xsl(1), "0.00000001 XSL");
+    }
+}

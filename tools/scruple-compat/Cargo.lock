@@ -339,19 +339,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "filter-vectors"
-version = "0.0.0"
-dependencies = [
- "hex",
- "rand_chacha",
- "rand_core",
- "scruple",
- "serde_json",
- "sqisign-rs",
- "xsl-core",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -692,6 +679,20 @@ dependencies = [
  "thiserror 2.0.21",
  "tungstenite",
  "zeroize",
+]
+
+[[package]]
+name = "scruple-compat"
+version = "0.0.0"
+dependencies = [
+ "bip39",
+ "hex",
+ "rand_chacha",
+ "rand_core",
+ "scruple",
+ "serde_json",
+ "sqisign-rs",
+ "xsl-core",
 ]
 
 [[package]]
@@ -1079,7 +1080,12 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 name = "xsl-core"
 version = "0.0.0"
 dependencies = [
+ "bip39",
  "blake3",
+ "rand_chacha",
+ "rand_core",
+ "sqisign-rs",
+ "zeroize",
 ]
 
 [[package]]

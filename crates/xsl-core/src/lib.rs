@@ -9,5 +9,13 @@
 //! It also holds the compact block filter format from `docs/filters-v1.md`, which both the
 //! server and the wallet use.
 
+pub mod address;
 pub mod codec;
 pub mod filter;
+pub mod keys;
+pub mod params;
+pub mod tx;
+pub mod types;
+
+/// A 32-byte hash.
+pub type Hash32 = [u8; 32];

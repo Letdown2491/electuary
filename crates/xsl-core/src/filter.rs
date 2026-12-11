@@ -5,9 +5,8 @@
 //! server which addresses they own.
 
 use crate::codec::{read_varint, write_varint, VarintError};
-
-/// A 32-byte hash.
-pub type Hash32 = [u8; 32];
+use crate::types::Block;
+pub use crate::Hash32;
 
 /// The filter type byte of v1 block filters.
 pub const FILTER_TYPE_V1: u8 = 0x00;
@@ -225,6 +224,29 @@ pub fn filter_matches_any(
         }
     }
     Ok(false)
+}
+
+/// The filter set of a block (spec section 3): every output's address hash and every auth
+/// entry's address hash, sorted, without duplicates.
+pub fn block_filter_elements(block: &Block) -> Vec<Hash32> {
+    let mut set: Vec<Hash32> = block
+        .transactions
+        .iter()
+        .flat_map(|tx| {
+            tx.outputs
+                .iter()
+                .map(|o| o.addr_hash)
+                .chain(tx.auth.iter().map(|a| a.addr_hash()))
+        })
+        .collect();
+    set.sort_unstable();
+    set.dedup();
+    set
+}
+
+/// The serialized v1 filter of a block.
+pub fn block_filter(block: &Block) -> Vec<u8> {
+    build_filter(&block.header.block_hash(), &block_filter_elements(block))
 }
 
 /// `BLAKE3("scruple-cfilter-v1" || filter)`.

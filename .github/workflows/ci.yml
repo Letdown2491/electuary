@@ -64,8 +64,8 @@ jobs:
       - name: Check every value in docs/vectors/filters-v1.json
         run: python3 -I tools/check_filter_vectors.py
 
-  filter-vectors-scruple:
-    name: Filter vectors (regenerate from Scruple)
+  scruple-compat:
+    name: Scruple compatibility and filter vectors
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -76,18 +76,38 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: tools/filter-vectors
+          workspaces: tools/scruple-compat
 
       - name: Install cmake for RandomX
         run: sudo apt-get update && sudo apt-get install -y cmake
 
       - name: Check formatting and Clippy
-        working-directory: tools/filter-vectors
+        working-directory: tools/scruple-compat
         run: |
           cargo fmt -- --check
-          cargo clippy --locked --release -- -D warnings
+          cargo clippy --locked --release --all-targets -- -D warnings
+
+      - name: Test xsl-core against the scruple crate
+        working-directory: tools/scruple-compat
+        run: cargo test --locked --release
 
       - name: Regenerate and compare
         run: |
-          cargo run --locked --release --manifest-path tools/filter-vectors/Cargo.toml > /tmp/filters-v1.json
+          cargo run --locked --release --manifest-path tools/scruple-compat/Cargo.toml --bin filter-vectors > /tmp/filters-v1.json
           diff -u docs/vectors/filters-v1.json /tmp/filters-v1.json
+
+  devnet-e2e:
+    name: Devnet end to end (node, server, wallets)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cmake and jq
+        run: sudo apt-get update && sudo apt-get install -y cmake jq
+
+      - name: Run the devnet test
+        run: tools/devnet-e2e.sh

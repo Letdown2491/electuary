@@ -2783,7 +2783,7 @@
       ]
     }
   ],
-  "generated_by": "tools/filter-vectors",
+  "generated_by": "tools/scruple-compat",
   "mempool_keys": [
     {
       "batch_id": 0,

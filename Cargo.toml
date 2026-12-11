@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/xsl-core", "crates/electuary-client", "crates/electuary-server"]
+members = ["crates/xsl-core", "crates/electuary-client", "crates/electuary-server", "crates/electuary-wallet"]
 exclude = ["tools/filter-vectors"]
 
 [workspace.package]
@@ -12,3 +12,10 @@ authors = ["Letdown2491"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# SQIsign key generation is far too slow unoptimized, even in tests.
+[profile.dev.package.sqisign-rs]
+opt-level = 3
+
+[profile.dev.package.sqisign-verify]
+opt-level = 3

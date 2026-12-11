@@ -398,7 +398,7 @@ fn main() {
 
     let out = json!({
         "spec": "docs/filters-v1.md",
-        "generated_by": "tools/filter-vectors",
+        "generated_by": "tools/scruple-compat",
         "scruple_version": SCRUPLE_TAG,
         "network": "mainnet",
         "parameters": {

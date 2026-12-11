@@ -1,6 +1,6 @@
 [package]
-name = "filter-vectors"
-description = "Generates the filters v1 test vectors from real Scruple blocks"
+name = "scruple-compat"
+description = "Checks xsl-core against the scruple crate and generates the filters v1 test vectors"
 version = "0.0.0"
 edition = "2021"
 license = "MIT"
@@ -21,3 +21,6 @@ serde_json = "1"
 # Must match the version `scruple` pins, so signatures come from the same code.
 sqisign-rs = "=0.6.1"
 xsl-core = { path = "../../crates/xsl-core" }
+
+[dev-dependencies]
+bip39 = "2.2"

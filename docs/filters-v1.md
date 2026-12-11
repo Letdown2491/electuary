@@ -140,13 +140,13 @@ The blocks after genesis are built with the real `scruple` crate (v0.0.6): real 
 
 Two independent implementations produce and check the values:
 
-- `tools/filter-vectors`, a Rust program that builds the blocks with the `scruple` crate, takes each set from Scruple's own types and builds filters with `xsl-core`;
+- `tools/scruple-compat`, a Rust program that builds the blocks with the `scruple` crate, takes each set from Scruple's own types and builds filters with `xsl-core`;
 - `tools/check_filter_vectors.py`, a standard-library Python script with its own BLAKE3, block decoder and Golomb-coded sets, which recomputes every value from the raw block bytes.
 
 To regenerate the vectors (this builds RandomX, so it needs cmake and a C++ compiler):
 
 ```bash
-cargo run --release --manifest-path tools/filter-vectors/Cargo.toml > docs/vectors/filters-v1.json
+cargo run --release --manifest-path tools/scruple-compat/Cargo.toml --bin filter-vectors > docs/vectors/filters-v1.json
 python3 tools/check_filter_vectors.py
 ```
 
