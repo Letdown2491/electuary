@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "electuary-protocol",
  "hex",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "hex",
  "rand_chacha 0.3.1",
@@ -456,7 +456,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "clap",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-wallet"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -2081,7 +2081,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xsl-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bip39",
  "blake3",

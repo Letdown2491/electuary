@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-client"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "electuary-protocol",
  "hex",
@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "xsl-core",
 ]
@@ -1098,7 +1098,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "xsl-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bip39",
  "blake3",
