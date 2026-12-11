@@ -1,0 +1,23 @@
+[package]
+name = "filter-vectors"
+description = "Generates the filters v1 test vectors from real Scruple blocks"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Kept out of the main workspace: `scruple` pulls in RandomX (C++), so only this tool needs cmake
+# and a C++ compiler.
+[workspace]
+
+[dependencies]
+hex = "0.4"
+rand_chacha = "0.3"
+rand_core = "0.6"
+# The Scruple release the vectors are checked against. Bump the tag, regenerate, and review the
+# diff when Scruple releases.
+scruple = { git = "https://github.com/scruple-money/scruple", tag = "v0.0.6" }
+serde_json = "1"
+# Must match the version `scruple` pins, so signatures come from the same code.
+sqisign-rs = "=0.6.1"
+xsl-core = { path = "../../crates/xsl-core" }

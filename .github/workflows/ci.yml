@@ -54,3 +54,40 @@ jobs:
 
       - name: Build xsl-core and electuary-client for wasm32
         run: cargo build --locked --target wasm32-unknown-unknown -p xsl-core -p electuary-client
+
+  filter-vectors-python:
+    name: Filter vectors (independent Python check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check every value in docs/vectors/filters-v1.json
+        run: python3 -I tools/check_filter_vectors.py
+
+  filter-vectors-scruple:
+    name: Filter vectors (regenerate from Scruple)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/filter-vectors
+
+      - name: Install cmake for RandomX
+        run: sudo apt-get update && sudo apt-get install -y cmake
+
+      - name: Check formatting and Clippy
+        working-directory: tools/filter-vectors
+        run: |
+          cargo fmt -- --check
+          cargo clippy --locked --release -- -D warnings
+
+      - name: Regenerate and compare
+        run: |
+          cargo run --locked --release --manifest-path tools/filter-vectors/Cargo.toml > /tmp/filters-v1.json
+          diff -u docs/vectors/filters-v1.json /tmp/filters-v1.json

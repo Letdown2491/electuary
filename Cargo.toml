@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/xsl-core", "crates/electuary-client", "crates/electuary-server"]
+exclude = ["tools/filter-vectors"]
 
 [workspace.package]
 version = "0.0.0"

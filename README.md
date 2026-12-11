@@ -21,7 +21,7 @@ Electrum-style servers keep an index of every address and answer questions about
 | `crates/electuary-client` | The light-wallet library: header sync, filter matching, block download, server comparison and transaction building. |
 | `crates/electuary-server` | The `electuary` server, which runs alongside a Scruple node. |
 
-Specifications for the filter format and the wire protocol will live in `docs/`.
+Specifications live in `docs/`. The compact block filter format is in [`docs/filters-v1.md`](./docs/filters-v1.md), with test vectors in `docs/vectors/`. The wire protocol spec comes next.
 
 ## Building
 
