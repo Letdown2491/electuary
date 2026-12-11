@@ -24,11 +24,18 @@ pub struct Checkpoint {
 
 // Made with tools/make-checkpoints.sh from a fully synced server. Only blocks at least 100 deep
 // when the release was made go in, so a reorg can't move them.
-const MAINNET: &[(u64, &str, &str)] = &[(
-    999,
-    "d9804cf082d7859f4173d671e4de6eb4e155b82e27ea851687a8a9628f0419b4",
-    "aa9c134c8d53b66e1a51d10fd5bc2c85891a26fdfdbeec29e63d2dfd185f9ab6",
-)];
+const MAINNET: &[(u64, &str, &str)] = &[
+    (
+        999,
+        "d9804cf082d7859f4173d671e4de6eb4e155b82e27ea851687a8a9628f0419b4",
+        "aa9c134c8d53b66e1a51d10fd5bc2c85891a26fdfdbeec29e63d2dfd185f9ab6",
+    ),
+    (
+        1999,
+        "6214b655e34e9bc397f866f9db49e0071886a9418b0efef6d0b59e4e2ec5c88d",
+        "d40103804b3dd637718e9da255ced066555f9cdd6a7897f14d5791d3fd0f6324",
+    ),
+];
 const TESTNET: &[(u64, &str, &str)] = &[];
 
 /// The checkpoints built into this release, lowest first.
@@ -91,6 +98,6 @@ mod tests {
                 assert!(i == 0 || cps[i - 1].height < c.height);
             }
         }
-        assert_eq!(new_wallet_birthday(Network::Mainnet), 1_000);
+        assert_eq!(new_wallet_birthday(Network::Mainnet), 2_000);
     }
 }
