@@ -17,6 +17,7 @@ use xsl_core::pow::{next_target_bits, work_from_bits, LWMA_WINDOW, U256};
 use xsl_core::types::{Block, BlockHeader, Transaction};
 use xsl_core::Hash32;
 
+use crate::checkpoints::{starting_checkpoint, Checkpoint};
 use crate::server::{self, Server};
 use crate::state::{KeyEntry, WalletState, WalletTx};
 use crate::Error;
@@ -31,6 +32,8 @@ pub struct SyncOptions {
     /// Random extra blocks downloaded for each real match, to hide which blocks the wallet
     /// wants.
     pub decoys_per_match: u32,
+    /// Blocks the chain must pass through: [`crate::checkpoints::release_checkpoints`] for the wallet's network.
+    pub checkpoints: Vec<Checkpoint>,
 }
 
 /// Progress messages, for apps to show.
@@ -143,26 +146,54 @@ async fn fetch_chain<S: Server>(
     Ok(out)
 }
 
-/// Check that `headers` (from height `start`) link to `prev` and to each other, and follow
-/// Scruple's timestamp and difficulty rules.
+/// What the first header being checked must follow.
+#[derive(Clone, Copy)]
+enum Link {
+    /// It's the genesis block.
+    Genesis,
+    /// It follows this block.
+    After(Hash32),
+    /// Nothing known: a checkpoint further along ties the headers down.
+    Checkpoint,
+}
+
+/// What the header at `start` must follow, from the wallet's chain.
+fn link_for(state: &WalletState, start: u64) -> Result<Link, Error> {
+    match start.checked_sub(1) {
+        None => Ok(Link::Genesis),
+        Some(h) => state
+            .hash_at(h)
+            .map(Link::After)
+            .ok_or_else(|| Error::new(format!("the wallet doesn't hold block {h}"))),
+    }
+}
+
+/// Check that `headers` (from height `start`) follow `link` and each other, pass through every
+/// checkpoint, and follow Scruple's timestamp and difficulty rules.
 fn check_headers(
     state: &WalletState,
     primary: &str,
     start: u64,
     headers: &[BlockHeader],
-    now: u64,
+    link: Link,
+    opts: &SyncOptions,
 ) -> Result<Vec<Hash32>, Error> {
     let network = state.network()?;
-    let mut prev = start.checked_sub(1).map(|h| state.block_hashes[h as usize]);
+    let now = opts.now;
     let mut hashes = Vec::with_capacity(headers.len());
     for (i, h) in headers.iter().enumerate() {
         let height = start + i as u64;
         let hash = h.block_hash();
+        let prev = if i == 0 {
+            link
+        } else {
+            Link::After(hashes[i - 1])
+        };
         match prev {
-            None if hash != network.genesis_hash() => {
+            Link::Genesis if hash != network.genesis_hash() => {
                 return Err(Error::new("the server's chain has the wrong genesis"))
             }
-            Some(p) if h.prev_hash != p => {
+            Link::After(p) if h.prev_hash != p => {
                 return Err(Error::new(if i == 0 {
                     format!(
                         "the chain changed more than {REORG_WINDOW} blocks deep; restore the wallet again to rescan"
@@ -172,6 +203,13 @@ fn check_headers(
                 }))
             }
             _ => {}
+        }
+        if let Some(cp) = opts.checkpoints.iter().find(|c| c.height == height) {
+            if cp.block_hash != hash {
+                return Err(Error::new(format!(
+                    "{primary}'s chain doesn't pass through this release's checkpoint at block {height}"
+                )));
+            }
         }
         if i >= MEDIAN_TIME_SPAN {
             let window: Vec<u64> = headers[i - MEDIAN_TIME_SPAN..i]
@@ -200,7 +238,16 @@ fn check_headers(
             }
         }
         hashes.push(hash);
-        prev = Some(hash);
+    }
+    if matches!(link, Link::Checkpoint)
+        && !opts
+            .checkpoints
+            .iter()
+            .any(|c| c.height >= start && c.height < start + hashes.len() as u64)
+    {
+        return Err(Error::new(
+            "headers checked with no checkpoint to tie them down",
+        ));
     }
     Ok(hashes)
 }
@@ -222,15 +269,36 @@ async fn sync_chain<S: Server>(
     state: &mut WalletState,
     primary: &S,
     tip: u64,
-    now: u64,
+    opts: &SyncOptions,
+    rng: &mut impl RngCore,
     progress: &mut impl FnMut(Progress),
 ) -> Result<ChainSync, Error> {
     // Older states could hold filters for fewer blocks than headers; resync those blocks.
     if state.filters.len() < state.block_hashes.len() {
-        state.rewind_to(state.filters.len() as u64);
+        state.rewind_to(state.base() + state.filters.len() as u64);
     }
-    let ours = state.block_hashes.len() as u64;
-    let start = ours.saturating_sub(REORG_WINDOW);
+    // A first sync with a birthday starts at a checkpoint below it. The difficulty check needs
+    // the blocks just before the checkpoint too, so fetch those and check that they lead to it.
+    let mut anchor = None;
+    if state.block_hashes.is_empty() && state.anchor.is_none() {
+        if let Some(birthday) = state.birthday {
+            anchor = starting_checkpoint(&opts.checkpoints, birthday, tip, rng);
+        }
+    }
+    let ours = state.next_height();
+    let mut start = ours.saturating_sub(REORG_WINDOW).max(state.base());
+    let mut link = link_for(state, start)?;
+    let mut context = 0;
+    if let Some(cp) = anchor {
+        let from = cp.height.saturating_sub(LWMA_WINDOW as u64 + 1);
+        context = (cp.height + 1 - from) as usize;
+        link = if from == 0 {
+            Link::Genesis
+        } else {
+            Link::Checkpoint
+        };
+        start = from;
+    }
     let mut done = ChainSync {
         dropped: 0,
         unchanged: ours as usize,
@@ -240,13 +308,24 @@ async fn sync_chain<S: Server>(
     if tip + 1 < start {
         return Ok(done);
     }
-    let fetched = fetch_chain(primary, start, tip, progress).await?;
+    let mut fetched = fetch_chain(primary, start, tip, progress).await?;
     let headers: Vec<BlockHeader> = fetched.iter().map(|(h, _)| h.clone()).collect();
-    let hashes = check_headers(state, &primary.label(), start, &headers, now)?;
+    let mut hashes = check_headers(state, &primary.label(), start, &headers, link, opts)?;
+    let mut headers = headers;
+    if let Some(cp) = anchor {
+        // Keep only what follows the checkpoint.
+        fetched.drain(..context);
+        hashes.drain(..context);
+        headers.drain(..context);
+        state.anchor = Some(cp);
+        start = cp.height + 1;
+        done.start = start;
+        done.unchanged = start as usize;
+    }
 
     // Find where our chain and the server's part ways.
     let fork = (0..hashes.len())
-        .find(|&i| state.block_hashes.get(start as usize + i) != Some(&hashes[i]))
+        .find(|&i| state.hash_at(start + i as u64) != Some(hashes[i]))
         .map(|i| start + i as u64);
     done.headers = headers;
     let Some(fork) = fork else {
@@ -277,7 +356,7 @@ async fn heavier_chain<S: Server>(
     state: &WalletState,
     live: &[Live<'_, S>],
     synced: &ChainSync,
-    now: u64,
+    opts: &SyncOptions,
     report: &mut SyncReport,
 ) -> Result<Option<usize>, Error> {
     let Some(our_tip) = state.tip_height() else {
@@ -289,17 +368,14 @@ async fn heavier_chain<S: Server>(
     }
     for (n, l) in live.iter().enumerate() {
         let (s, tip) = (l.server, l.status.tip.height);
-        if tip > our_tip
-            || tip < start
-            || state.block_hashes[tip as usize] == l.status.tip.block_hash
-        {
+        if tip > our_tip || tip < start || state.hash_at(tip) == Some(l.status.tip.block_hash) {
             continue;
         }
         // Find the first height where its chain leaves ours.
         let differs = |h: u64| async move {
             server::filter_header(s, h)
                 .await
-                .map(|(hash, _)| hash != state.block_hashes[h as usize])
+                .map(|(hash, _)| Some(hash) != state.hash_at(h))
         };
         let checked: Result<Option<u64>, Error> = async {
             if differs(start).await? {
@@ -337,7 +413,14 @@ async fn heavier_chain<S: Server>(
             let branch = fetch_chain(s, fork, tip, &mut |_| {}).await?;
             let mut combined = synced.headers[..shared].to_vec();
             combined.extend(branch.into_iter().map(|(h, _)| h));
-            check_headers(state, &s.label(), start, &combined, now)?;
+            check_headers(
+                state,
+                &s.label(),
+                start,
+                &combined,
+                link_for(state, start)?,
+                opts,
+            )?;
             Ok(combined.split_off(shared))
         }
         .await;
@@ -352,9 +435,17 @@ async fn heavier_chain<S: Server>(
     Ok(None)
 }
 
-/// Filter header at every height, recomputed from the downloaded filters.
+/// The filter header just before the wallet's first block.
+fn base_filter_header(state: &WalletState) -> Hash32 {
+    state
+        .anchor
+        .map_or(GENESIS_PREV_FILTER_HEADER, |a| a.filter_header)
+}
+
+/// Filter header at every height the wallet holds (index 0 is [`WalletState::base`]),
+/// recomputed from the downloaded filters.
 fn filter_headers(state: &WalletState) -> Vec<Hash32> {
-    let mut prev = GENESIS_PREV_FILTER_HEADER;
+    let mut prev = base_filter_header(state);
     state
         .filters
         .iter()
@@ -398,30 +489,32 @@ async fn settle_disagreement<S: Server>(
     mut height: u64,
 ) -> Result<(), Error> {
     // Invariant: the headers differ at `height`. Bisect for the first height where they do.
-    let mut low = 0u64;
+    let base = state.base();
+    let ours_at = |h: u64| ours[(h - base) as usize];
+    let mut low = base;
     while low < height {
         let mid = low + (height - low) / 2;
         let (hash, theirs) = server::filter_header(other, mid).await?;
-        if hash != state.block_hashes[mid as usize] {
+        if Some(hash) != state.hash_at(mid) {
             return Err(Error::new(format!(
                 "{} changed chains while being checked",
                 other.label()
             )));
         }
-        if theirs == ours[mid as usize] {
+        if theirs == ours_at(mid) {
             low = mid + 1;
         } else {
             height = mid;
         }
     }
-    let h = height as usize;
-    let block = download_verified(&[other, primary], &state.block_hashes[h], height).await?;
-    let prev = if h == 0 {
-        GENESIS_PREV_FILTER_HEADER
+    let hash = state.hash_at(height).expect("held");
+    let block = download_verified(&[other, primary], &hash, height).await?;
+    let prev = if height == base {
+        base_filter_header(state)
     } else {
-        ours[h - 1]
+        ours_at(height - 1)
     };
-    if filter_header(&filter_hash(&block_filter(&block)), &prev) == ours[h] {
+    if filter_header(&filter_hash(&block_filter(&block)), &prev) == ours_at(height) {
         Ok(())
     } else {
         Err(Error::new(format!(
@@ -444,6 +537,7 @@ async fn compare_servers<'a, S: Server>(
         return Ok(servers);
     };
     let ours = filter_headers(state);
+    let base = state.base();
     let mut kept = Vec::new();
     for live in servers {
         let s = live.server;
@@ -452,16 +546,21 @@ async fn compare_servers<'a, S: Server>(
             continue;
         }
         let h = live.status.tip.height.min(our_tip);
+        if h < base {
+            // It's behind where this wallet starts; there's nothing to compare yet.
+            kept.push(live);
+            continue;
+        }
         let mut first_bad = None;
         match server::filter_header(s, h).await {
-            Ok((hash, _)) if hash != state.block_hashes[h as usize] => {
+            Ok((hash, _)) if Some(hash) != state.hash_at(h) => {
                 report.warnings.push(format!(
                     "{} is on a different chain at block {h}; it may be mid-reorg",
                     s.label()
                 ));
                 continue;
             }
-            Ok((_, fh)) if fh != ours[h as usize] => first_bad = Some(h),
+            Ok((_, fh)) if fh != ours[(h - base) as usize] => first_bad = Some(h),
             Ok(_) => {}
             Err(e) => {
                 report.warnings.push(e.to_string());
@@ -472,7 +571,7 @@ async fn compare_servers<'a, S: Server>(
             Ok(cps) => {
                 for (n, cp) in cps.iter().enumerate() {
                     let at = (n as u64 + 1) * BUNDLE_SIZE - 1;
-                    if at <= h && *cp != ours[at as usize] {
+                    if at >= base && at <= h && *cp != ours[(at - base) as usize] {
                         first_bad = Some(first_bad.map_or(at, |b: u64| b.min(at)));
                         break;
                     }
@@ -497,19 +596,21 @@ async fn compare_servers<'a, S: Server>(
 /// Heights in `range` whose filter matches any of `keys`.
 fn matching_heights(
     state: &WalletState,
-    range: std::ops::Range<usize>,
+    range: std::ops::Range<u64>,
     keys: &[Hash32],
 ) -> Result<Vec<u64>, Error> {
     if keys.is_empty() {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
-    for h in range {
-        let key = state.block_hashes[h];
-        let matched = filter_matches_any(&key, &state.filters[h], keys)
+    for h in range.start.max(state.base())..range.end {
+        let (Some(key), Some(filter)) = (state.hash_at(h), state.filter_at(h)) else {
+            break;
+        };
+        let matched = filter_matches_any(&key, filter, keys)
             .map_err(|e| Error::new(format!("bad filter at block {h}: {e}")))?;
         if matched {
-            out.push(h as u64);
+            out.push(h);
         }
     }
     Ok(out)
@@ -536,9 +637,13 @@ async fn fetch_block<S: Server>(
         return Err(Error::new(format!("no server has block {height}")));
     }
     let server = pick(&candidates, rng);
-    let h = height as usize;
-    let block = download_verified(&[server], &state.block_hashes[h], height).await?;
-    if block_filter(&block) != state.filters[h] {
+    let (Some(hash), Some(filter)) = (state.hash_at(height), state.filter_at(height)) else {
+        return Err(Error::new(format!(
+            "the wallet doesn't hold block {height}"
+        )));
+    };
+    let block = download_verified(&[server], &hash, height).await?;
+    if block_filter(&block) != filter {
         return Err(Error::new(format!(
             "the filter for block {height} doesn't match the block; a server is lying"
         )));
@@ -685,11 +790,11 @@ pub async fn sync<S: Server>(
     }
 
     let tip = primary_status.tip.height;
-    let held = state.block_hashes.len();
-    let synced = sync_chain(state, primary, tip, opts.now, &mut progress).await?;
+    let held = state.next_height() as usize;
+    let synced = sync_chain(state, primary, tip, opts, rng, &mut progress).await?;
     let mut unchanged = synced.unchanged;
     // A lower server can still be on the chain with more work; if so, follow it instead.
-    if let Some(n) = heavier_chain(state, &live, &synced, opts.now, &mut report).await? {
+    if let Some(n) = heavier_chain(state, &live, &synced, opts, &mut report).await? {
         report.warnings.push(format!(
             "following {}: its chain has more work than {}'s",
             live[n].server.label(),
@@ -701,7 +806,8 @@ pub async fn sync<S: Server>(
             state,
             primary,
             primary_status.tip.height,
-            opts.now,
+            opts,
+            rng,
             &mut progress,
         )
         .await?;
@@ -720,9 +826,10 @@ pub async fn sync<S: Server>(
     let live = compare_servers(state, primary, live, &mut report).await?;
 
     // Match filters, download blocks, and widen the address window until it stops growing.
-    let tip = state.filters.len();
+    let base = state.base();
+    let tip = state.next_height();
     let mut scanned_keys = state.keys.len();
-    let mut scanned_height = unchanged.min(tip);
+    let mut scanned_height = (unchanged as u64).clamp(base, tip);
     loop {
         let required = state.required_key_count();
         derive_keys(state, seed, required, &mut progress);
@@ -732,14 +839,14 @@ pub async fn sync<S: Server>(
             .collect();
         let all_keys: Vec<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
         let mut matches: BTreeSet<u64> = BTreeSet::new();
-        matches.extend(matching_heights(state, 0..scanned_height, &new_keys)?);
+        matches.extend(matching_heights(state, base..scanned_height, &new_keys)?);
         matches.extend(matching_heights(state, scanned_height..tip, &all_keys)?);
         scanned_keys = state.keys.len();
         scanned_height = tip;
 
         let mut fetches: Vec<(u64, bool)> = matches.iter().map(|&h| (h, true)).collect();
         for _ in 0..matches.len() * opts.decoys_per_match as usize {
-            let h = u64::from(rng.next_u32()) % tip as u64;
+            let h = base + u64::from(rng.next_u32()) % (tip - base);
             if !matches.contains(&h) {
                 fetches.push((h, false));
             }

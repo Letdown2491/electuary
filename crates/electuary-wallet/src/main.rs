@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
+use electuary_client::checkpoints::{new_wallet_birthday, release_checkpoints};
 use electuary_client::state::{PendingTx, WalletState};
 use electuary_client::{
     alert_concerns, build_bump, build_payment, match_batch, server, sync, Amount, BatchMatch,
@@ -51,6 +52,11 @@ enum Command {
         /// Electuary server URL. Give two or more run by different people.
         #[arg(long = "server", required = true)]
         servers: Vec<String>,
+        /// The wallet's birthday, if you noted it: the first block that can hold its coins.
+        /// Restoring starts near it rather than at the first block. Without it, nothing is
+        /// missed, but the restore takes longer.
+        #[arg(long)]
+        birthday: Option<u64>,
     },
     /// Download new blocks' filters and find the wallet's transactions.
     Sync,
@@ -268,6 +274,7 @@ impl Session {
         let opts = SyncOptions {
             now: now(),
             decoys_per_match: 1,
+            checkpoints: release_checkpoints(self.network),
         };
         let report = sync(
             &mut state,
@@ -307,7 +314,13 @@ fn wallet_path(cli: &Cli, network: Network) -> PathBuf {
     })
 }
 
-fn new_wallet(cli: &Cli, network: Network, phrase: String, servers: Vec<String>) -> Session {
+fn new_wallet(
+    cli: &Cli,
+    network: Network,
+    phrase: String,
+    servers: Vec<String>,
+    birthday: Option<u64>,
+) -> Session {
     let path = wallet_path(cli, network);
     if path.exists() {
         fail(format!(
@@ -323,7 +336,10 @@ fn new_wallet(cli: &Cli, network: Network, phrase: String, servers: Vec<String>)
         contents: Contents {
             phrase,
             servers,
-            state: WalletState::new(network),
+            state: WalletState {
+                birthday,
+                ..WalletState::new(network)
+            },
         },
         network,
     };
@@ -344,10 +360,14 @@ async fn main() {
             OsRng.fill_bytes(&mut entropy);
             let phrase = phrase_from_entropy(&entropy);
             println!("Your recovery phrase. Write it down and keep it offline; anyone with it can spend your coins:\n\n{phrase}\n");
-            let mut s = new_wallet(&cli, network, phrase, servers.clone());
+            let birthday = new_wallet_birthday(network);
+            if birthday > 0 {
+                println!("Birthday: block {birthday}. Note it with the phrase; restoring with --birthday {birthday} is faster.\n");
+            }
+            let mut s = new_wallet(&cli, network, phrase, servers.clone(), Some(birthday));
             s.sync().await;
         }
-        Command::Restore { servers } => {
+        Command::Restore { servers, birthday } => {
             let phrase = if std::io::stdin().is_terminal() {
                 rpassword::prompt_password("Recovery phrase (input hidden): ")
                     .unwrap_or_else(|e| fail(e))
@@ -364,7 +384,10 @@ async fn main() {
                 .collect::<Vec<_>>()
                 .join(" ")
                 .to_lowercase();
-            let mut s = new_wallet(&cli, network, phrase, servers.clone());
+            if birthday.is_none() {
+                eprintln!("no birthday given, so the restore checks every block since the first");
+            }
+            let mut s = new_wallet(&cli, network, phrase, servers.clone(), *birthday);
             s.sync().await;
             print_balance(&s);
         }

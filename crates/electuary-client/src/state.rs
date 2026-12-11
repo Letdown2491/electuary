@@ -11,12 +11,13 @@ use xsl_core::params::Network;
 use xsl_core::types::{address_hash_v1, OutPoint, Output, Transaction, PK_LEN};
 use xsl_core::Hash32;
 
+use crate::checkpoints::Checkpoint;
 use crate::Error;
 
 /// Consecutive unused addresses kept on each chain (receive and change), as in Scruple's wallet.
 pub const GAP_LIMIT: u32 = 20;
 
-mod hex_bytes {
+pub(crate) mod hex_bytes {
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub fn serialize<S: Serializer, T: AsRef<[u8]>>(v: &T, s: S) -> Result<S::Ok, S::Error> {
@@ -98,10 +99,18 @@ pub struct WalletState {
     pub network: String,
     /// Derived public keys, by index from 0 without gaps.
     pub keys: Vec<KeyEntry>,
-    /// Hash of every block from genesis to the synced tip.
+    /// The release checkpoint the wallet's chain starts after, or `None` when it starts at
+    /// genesis. Set by the first sync.
+    #[serde(default)]
+    pub anchor: Option<Checkpoint>,
+    /// The first block that can hold the wallet's coins, if known. A first sync starts at a
+    /// checkpoint below it rather than at genesis.
+    #[serde(default)]
+    pub birthday: Option<u64>,
+    /// Hash of every block from [`WalletState::base`] to the synced tip.
     #[serde(with = "hex_list")]
     pub block_hashes: Vec<Hash32>,
-    /// Every block's filter, from genesis to the synced tip.
+    /// Every block's filter, from [`WalletState::base`] to the synced tip.
     #[serde(with = "hex_list")]
     pub filters: Vec<Vec<u8>>,
     /// Confirmed transactions involving the wallet, ordered by position on the chain.
@@ -120,6 +129,8 @@ impl WalletState {
         Self {
             network: network.name().to_string(),
             keys: Vec::new(),
+            anchor: None,
+            birthday: None,
             block_hashes: Vec::new(),
             filters: Vec::new(),
             txs: Vec::new(),
@@ -136,7 +147,9 @@ impl WalletState {
 
     /// Height of the last synced block, if any.
     pub fn tip_height(&self) -> Option<u64> {
-        (self.block_hashes.len() as u64).checked_sub(1)
+        (self.block_hashes.len() as u64)
+            .checked_sub(1)
+            .map(|n| self.base() + n)
     }
 
     /// Every unconfirmed transaction: the wallet's own pending ones, then the others it saw.
@@ -332,9 +345,37 @@ impl WalletState {
         });
     }
 
+    /// Height of the first block the wallet holds: genesis, or the block after its anchor.
+    pub fn base(&self) -> u64 {
+        self.anchor.map_or(0, |a| a.height + 1)
+    }
+
+    /// The height the next block will have.
+    pub fn next_height(&self) -> u64 {
+        self.base() + self.block_hashes.len() as u64
+    }
+
+    /// The hash of the block at `height`, if the wallet holds it or it's the anchor.
+    pub fn hash_at(&self, height: u64) -> Option<Hash32> {
+        match self.anchor {
+            Some(a) if a.height == height => Some(a.block_hash),
+            _ => height
+                .checked_sub(self.base())
+                .and_then(|i| self.block_hashes.get(i as usize).copied()),
+        }
+    }
+
+    /// The filter of the block at `height`, if the wallet holds it.
+    pub fn filter_at(&self, height: u64) -> Option<&[u8]> {
+        height
+            .checked_sub(self.base())
+            .and_then(|i| self.filters.get(i as usize))
+            .map(Vec::as_slice)
+    }
+
     /// Drop everything from height `height` up, after a reorg.
     pub(crate) fn rewind_to(&mut self, height: u64) {
-        let h = height as usize;
+        let h = height.saturating_sub(self.base()) as usize;
         self.block_hashes.truncate(h);
         self.filters.truncate(h);
         self.txs.retain(|t| t.height < height);

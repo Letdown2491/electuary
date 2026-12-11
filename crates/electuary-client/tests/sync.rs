@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 
 use electuary_client::state::WalletState;
+use electuary_client::Checkpoint;
 use electuary_client::{build_payment, sync, Amount, Error, Server, SyncOptions, SyncReport};
 use electuary_protocol::{
     encode_alerts, encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool,
@@ -255,6 +256,7 @@ fn opts() -> SyncOptions {
     SyncOptions {
         now: 4_000_000_000,
         decoys_per_match: 1,
+        checkpoints: Vec::new(),
     }
 }
 
@@ -263,8 +265,17 @@ fn run<S: Server>(
     seed: &MasterSeed,
     servers: &[S],
 ) -> Result<SyncReport, Error> {
+    run_with(state, seed, servers, &opts())
+}
+
+fn run_with<S: Server>(
+    state: &mut WalletState,
+    seed: &MasterSeed,
+    servers: &[S],
+    opts: &SyncOptions,
+) -> Result<SyncReport, Error> {
     let mut rng = ChaCha20Rng::from_seed([5u8; 32]);
-    pollster::block_on(sync(state, seed, servers, &opts(), &mut rng, |_| {}))
+    pollster::block_on(sync(state, seed, servers, opts, &mut rng, |_| {}))
 }
 
 const STRANGER: Hash32 = [0x55; 32];
@@ -670,4 +681,118 @@ fn fee_bumps_keep_the_payment_and_pay_more() {
         state.balance().unwrap().incoming,
         BLOCK_REWARD - 30_000_000 - fb.fee
     );
+}
+
+/// Checkpoints at 999, 1999, ... taken from `server`'s chain.
+fn checkpoints_of(server: &Mock) -> Vec<Checkpoint> {
+    let fh = server.filter_headers();
+    (1..=server.tip() / BUNDLE_SIZE)
+        .map(|n| n * BUNDLE_SIZE - 1)
+        .map(|h| Checkpoint {
+            height: h,
+            block_hash: server.blocks.borrow()[h as usize].header.block_hash(),
+            filter_header: fh[h as usize],
+        })
+        .collect()
+}
+
+#[test]
+fn a_wallet_with_a_birthday_starts_at_a_checkpoint() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mine = seed.key_at(0).address_hash();
+    let mut chain = vec![NET.genesis_block()];
+    for h in 1..2_150u64 {
+        push_block(&mut chain, if h == 2_120 { mine } else { STRANGER }, vec![]);
+    }
+    let server = Mock::new("honest", chain.clone());
+    let opts = SyncOptions {
+        checkpoints: checkpoints_of(&server),
+        ..opts()
+    };
+    let mut state = WalletState {
+        birthday: Some(2_100),
+        ..WalletState::new(NET)
+    };
+    let report = run_with(&mut state, &seed, std::slice::from_ref(&server), &opts).unwrap();
+    assert_eq!(report.tip_height, 2_149);
+    // It starts after 1999 or, stepping back at random, after 999; never at genesis here.
+    let base = state.base();
+    assert!(base == 2_000 || base == 1_000, "started at {base}");
+    assert_eq!(state.tip_height(), Some(2_149));
+    assert_eq!(state.history().len(), 1);
+    assert_eq!(state.balance().unwrap().spendable, BLOCK_REWARD);
+    let log = server.log.borrow().clone();
+    assert!(!log.contains(&"/v1/headers/0".to_string()), "{log:?}");
+
+    // Later syncs carry on from there, reorgs and all.
+    server.log.borrow_mut().clear();
+    chain.pop();
+    push_block(&mut chain, mine, vec![]);
+    push_block(&mut chain, mine, vec![]);
+    *server.blocks.borrow_mut() = chain;
+    let report = run_with(&mut state, &seed, std::slice::from_ref(&server), &opts).unwrap();
+    assert_eq!((report.tip_height, report.reorged_blocks), (2_150, 1));
+    assert_eq!(state.base(), base);
+    assert_eq!(state.history().len(), 3);
+
+    // A wallet with no birthday still starts at genesis and passes through the checkpoints.
+    let mut fresh = WalletState::new(NET);
+    run_with(&mut fresh, &seed, std::slice::from_ref(&server), &opts).unwrap();
+    assert_eq!(fresh.base(), 0);
+    assert_eq!(fresh.history().len(), 3);
+}
+
+#[test]
+fn a_chain_that_misses_a_checkpoint_is_rejected() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    for _ in 1..1_010 {
+        push_block(&mut chain, STRANGER, vec![]);
+    }
+    let server = Mock::new("other", chain);
+    let mut checkpoints = checkpoints_of(&server);
+    checkpoints[0].block_hash[0] ^= 1;
+    let opts = SyncOptions {
+        checkpoints,
+        ..opts()
+    };
+    for birthday in [None, Some(1_005)] {
+        let mut state = WalletState {
+            birthday,
+            ..WalletState::new(NET)
+        };
+        let err = run_with(&mut state, &seed, std::slice::from_ref(&server), &opts).unwrap_err();
+        assert!(err.0.contains("checkpoint"), "{err}");
+        assert!(state.block_hashes.is_empty() && state.anchor.is_none());
+    }
+}
+
+#[test]
+fn the_starting_checkpoint_steps_back_at_random() {
+    use electuary_client::checkpoints::starting_checkpoint;
+    let cps: Vec<Checkpoint> = (1..=5u64)
+        .map(|n| Checkpoint {
+            height: n * 1_000 - 1,
+            block_hash: [0; 32],
+            filter_header: [0; 32],
+        })
+        .collect();
+    let mut rng = ChaCha20Rng::from_seed([7u8; 32]);
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        let h = starting_checkpoint(&cps, 3_500, 10_000, &mut rng).map(|c| c.height);
+        seen.insert(h);
+    }
+    assert_eq!(
+        seen.into_iter().collect::<Vec<_>>(),
+        [Some(999), Some(1_999), Some(2_999)]
+    );
+    // Never past the tip, and genesis once there's nothing below the birthday.
+    assert_eq!(
+        starting_checkpoint(&cps, 3_500, 1_500, &mut rng)
+            .map(|c| c.height)
+            .unwrap_or(999),
+        999
+    );
+    assert_eq!(starting_checkpoint(&cps, 500, 10_000, &mut rng), None);
 }

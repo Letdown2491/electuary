@@ -9,12 +9,14 @@
 //! transport (two methods, `get` and `post`) and store [`WalletState`] themselves, so it can run natively and in WASM.
 
 pub mod bump;
+pub mod checkpoints;
 pub mod send;
 pub mod server;
 pub mod state;
 pub mod sync;
 
 pub use bump::{build_bump, FeeBump};
+pub use checkpoints::{release_checkpoints, Checkpoint};
 pub use send::{build_payment, Amount, Payment};
 pub use server::Server;
 pub use state::{Balance, HistoryEntry, WalletState};

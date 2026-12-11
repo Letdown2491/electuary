@@ -51,6 +51,8 @@ target/release/electuary-wallet send <address> 1.5
 target/release/electuary-wallet watch
 ```
 
+A new wallet records a birthday, shown with its recovery phrase. Restoring with `--birthday <block>` starts near it instead of at the first block, using checkpoints built into each release; without it, nothing is missed, but the restore takes longer.
+
 `watch` stays connected to the server's live stream and prints your balance whenever it changes, including payments that haven't confirmed yet.
 
 The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. Give `--server` more than once to compare servers run by different people; with one server, the wallet can't tell whether it lies.
@@ -63,7 +65,6 @@ The server listens on localhost only. To let other people's wallets use it, foll
 
 - **Raw double-spend proofs.** The node only reports which transactions conflict, so wallets get an alert rather than a proof they can check. Fee bumps reach the stream only when they're submitted through the same server.
 - **Multisig vaults.** Only single-key addresses can be spent.
-- **Wallet birthdays.** Restores scan from the genesis block, which is quick while the chain is young.
 
 ## Testing
 

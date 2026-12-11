@@ -1,0 +1,99 @@
+//! Release checkpoints: block hashes and filter headers built into each release, one every
+//! 1,000 blocks. A wallet's chain must pass through every one of them, and a wallet with a
+//! birthday starts syncing at one instead of at genesis.
+
+use rand_core::RngCore;
+use serde::{Deserialize, Serialize};
+use xsl_core::params::Network;
+use xsl_core::Hash32;
+
+use crate::state::hex_bytes;
+
+/// A block the wallet trusts without checking the chain below it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    /// Height of the block, always one less than a multiple of 1,000.
+    pub height: u64,
+    /// Its hash.
+    #[serde(with = "hex_bytes")]
+    pub block_hash: Hash32,
+    /// The filter header at that height.
+    #[serde(with = "hex_bytes")]
+    pub filter_header: Hash32,
+}
+
+// Made with tools/make-checkpoints.sh from a fully synced server. Only blocks at least 100 deep
+// when the release was made go in, so a reorg can't move them.
+const MAINNET: &[(u64, &str, &str)] = &[(
+    999,
+    "d9804cf082d7859f4173d671e4de6eb4e155b82e27ea851687a8a9628f0419b4",
+    "aa9c134c8d53b66e1a51d10fd5bc2c85891a26fdfdbeec29e63d2dfd185f9ab6",
+)];
+const TESTNET: &[(u64, &str, &str)] = &[];
+
+/// The checkpoints built into this release, lowest first.
+pub fn release_checkpoints(network: Network) -> Vec<Checkpoint> {
+    let list = match network {
+        Network::Mainnet => MAINNET,
+        Network::Testnet => TESTNET,
+        _ => &[],
+    };
+    list.iter()
+        .map(|(height, hash, fh)| Checkpoint {
+            height: *height,
+            block_hash: decode(hash),
+            filter_header: decode(fh),
+        })
+        .collect()
+}
+
+fn decode(s: &str) -> Hash32 {
+    hex::decode(s)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .expect("checkpoints are 32-byte hex")
+}
+
+/// The birthday to give a wallet made now: the block after this release's newest checkpoint.
+/// It can't hold coins from before then, and every wallet on the same release gets the same
+/// birthday, so it says nothing about when this one was made.
+pub fn new_wallet_birthday(network: Network) -> u64 {
+    release_checkpoints(network)
+        .last()
+        .map_or(0, |c| c.height + 1)
+}
+
+/// The checkpoint to start a first sync from, for a wallet born at `birthday` on a chain whose
+/// tip is `tip`: the newest one below the birthday, then a random zero to two further back (or genesis), so
+/// the starting point doesn't pin down the birthday someone typed in.
+pub fn starting_checkpoint(
+    checkpoints: &[Checkpoint],
+    birthday: u64,
+    tip: u64,
+    rng: &mut impl RngCore,
+) -> Option<Checkpoint> {
+    let usable: Vec<&Checkpoint> = checkpoints
+        .iter()
+        .filter(|c| c.height < birthday && c.height < tip)
+        .collect();
+    let back = (rng.next_u32() % 3) as usize;
+    // Stepping back past the first checkpoint means starting at genesis.
+    usable.len().checked_sub(1 + back).map(|i| *usable[i])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_checkpoints_are_well_formed() {
+        for net in [Network::Mainnet, Network::Testnet] {
+            let cps = release_checkpoints(net);
+            for (i, c) in cps.iter().enumerate() {
+                assert_eq!(c.height % 1_000, 999);
+                assert!(i == 0 || cps[i - 1].height < c.height);
+            }
+        }
+        assert_eq!(new_wallet_birthday(Network::Mainnet), 1_000);
+    }
+}

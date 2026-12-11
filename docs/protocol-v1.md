@@ -125,7 +125,7 @@ Transactions leave the mempool by confirming, which wallets see in `block` messa
 ## 7. Sync, step by step
 
 1. **Pick servers.** Use at least two servers run by different people. Fetch `/v1/status` from each and check `genesis_hash`.
-2. **Headers and filters.** From the wallet's birthday (or genesis), fetch `/v1/headers/{i}` and `/v1/filters/{i}` for each published bundle, then `/v1/page/{p}` up to the tip. Check the headers (section 8.1) and recompute the filter-header chain.
+2. **Headers and filters.** From genesis, or for a first sync with a birthday from a release checkpoint below it, fetch `/v1/headers/{i}` and `/v1/filters/{i}` for each published bundle, then `/v1/page/{p}` up to the tip. Check the headers (section 8.1) and recompute the filter-header chain.
 3. **Compare.** Compare the tip, the latest checkpoint and the filter header at the tip with every other server (section 8.2).
 4. **Match.** Test every filter against the wallet's addresses. For each match, download the block by hash from a randomly chosen server, along with decoys (section 9). Check each block against its header and filter. Extend the address window when the gap limit requires it, and test the filters already downloaded against the new addresses.
 5. **Stay live.** Open `/v1/stream` on at least one server, fetch `/v1/mempool` once, and from then on match each `block` and `mempool` message as it arrives.
@@ -135,6 +135,8 @@ Transactions leave the mempool by confirming, which wallets see in `block` messa
 ### 8.1 Headers
 
 A wallet MUST check that each header's `prev_hash` is the previous header's hash, that the chain starts at the expected genesis block and passes through the release's built-in checkpoints, that each timestamp is above the median of the previous 11 and at most 20 minutes ahead of the wallet's clock, and that `target_bits` follows Scruple's LWMA rule. It follows the chain with the most work, computed from `target_bits`. Phones don't verify RandomX proof of work, which needs too much memory; desktop wallets MAY verify it for some or all headers.
+
+A release checkpoint is a height ending in 999, its block hash and its filter header, built into the wallet. A wallet with a birthday MAY start its first sync at the newest checkpoint below the birthday instead of at genesis. It then trusts that block and filter header and holds nothing below them, but it MUST still fetch the 61 headers before the checkpoint, check that they lead to it, and use them to check the difficulty of the blocks after it. To keep the starting point from revealing a birthday the user typed in, it SHOULD start zero to two checkpoints further back, chosen at random.
 
 ### 8.2 Comparing servers
 
