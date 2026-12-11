@@ -19,6 +19,15 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  deny:
+    name: Dependencies (advisories, licences, sources)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+
   test:
     name: Format, Clippy & Tests
     runs-on: ubuntu-latest
@@ -56,13 +65,16 @@ jobs:
         run: cargo build --locked --target wasm32-unknown-unknown -p xsl-core -p electuary-protocol -p electuary-client
 
   filter-vectors-python:
-    name: Filter vectors (independent Python check)
+    name: Test vectors (independent Python checks)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
       - name: Check every value in docs/vectors/filters-v1.json
         run: python3 -I tools/check_filter_vectors.py
+
+      - name: Check every vector in docs/vectors/protocol-v1.json
+        run: python3 -I tools/check_protocol_vectors.py
 
   scruple-compat:
     name: Scruple compatibility and filter vectors

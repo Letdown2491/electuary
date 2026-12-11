@@ -1,6 +1,6 @@
 # Light wallet protocol, version 1
 
-Status: implemented, and may still change before the first release
+Status: implemented in Electuary 0.1.0. Changes from here on stay compatible, or come as `/v2`.
 
 This document specifies how Electuary servers and light wallets talk: the HTTPS requests for chain data, the live stream, and transaction submission. Block filters themselves are specified in [filters v1](./filters-v1.md).
 
@@ -71,8 +71,9 @@ Details:
 - A bundle that isn't published yet, a page past the tip, or an unknown block or batch gets **404**.
 - A page's `ETag` is the hash of its last block, so a cached copy goes stale on a new block or a reorg. A page whose last block is at least 100 deep never changes, and a server MAY mark it `immutable`.
 - Blocks are fetched by hash, not height, so a cached block is always the right one. A server MUST check the block it returns hashes to `block_hash`.
-- `POST /v1/tx` takes a raw transaction; `POST /v1/bump` takes a raw `TxBump`. The body MUST be at most 100,000 bytes. The server passes it to its node (`submit_tx` or `bump_tx`) and returns the txid, or **400** with the node's reason as `text/plain`. Servers SHOULD rate-limit submissions per connection.
-- Errors are `text/plain`, for people to read. Wallets act on status codes, not on the text.
+- `POST /v1/tx` takes a raw transaction; `POST /v1/bump` takes a raw `TxBump`. The body MUST be at most 100,000 bytes. The server passes it to its node (`submit_tx` or `bump_tx`) and returns the txid, or **400** with the reason as `text/plain`. Servers SHOULD rate-limit submissions per connection, and SHOULD check a submission's coins and signatures before passing it on, so a node behind a public server never spends work on junk.
+- A server that's too busy to answer in reasonable time answers **503**, and one whose node isn't answering answers **502**. A server MUST NOT pass on details of how it reaches its node. With **429** and **503**, a `Retry-After` header says how many seconds to wait, and wallets SHOULD wait that long before retrying.
+- Errors are `text/plain`, for people to read. Wallets act on status codes, not on the text, and MUST NOT print the text to a terminal without removing control characters.
 
 ## 6. The live stream
 
@@ -100,7 +101,7 @@ A `dsproof` message carries a proof that wallets can check themselves. Scruple n
 
 Every connected wallet receives every message, in the same order. A server MUST NOT tailor the stream to a connection.
 
-**Keeping up.** Messages carry no sequence numbers. A wallet that reconnects, or sees a `block` whose header doesn't link to its tip, fetches `/v1/status` and the pages it's missing. A server MAY close a connection that falls too far behind rather than buffer for it.
+**Keeping up.** Messages carry no sequence numbers. A wallet that reconnects, or sees a `block` whose header doesn't link to its tip, fetches `/v1/status` and the pages it's missing. A server MAY close a connection that falls too far behind, or that stops reading, rather than buffer for it. No message is larger than 1 MB, and wallets MAY close a connection that sends one.
 
 **Keepalive.** Servers SHOULD send a WebSocket ping every 30 seconds and close connections that don't answer. Wallets SHOULD reconnect after a random delay of a few seconds, so a server restart doesn't bring every wallet back at once.
 
@@ -134,7 +135,7 @@ Transactions leave the mempool by confirming, which wallets see in `block` messa
 
 ### 8.1 Headers
 
-A wallet MUST check that each header's `prev_hash` is the previous header's hash, that the chain starts at the expected genesis block and passes through the release's built-in checkpoints, that each timestamp is above the median of the previous 11 and at most 20 minutes ahead of the wallet's clock, and that `target_bits` follows Scruple's LWMA rule. It follows the chain with the most work, computed from `target_bits`. Phones don't verify RandomX proof of work, which needs too much memory; desktop wallets MAY verify it for some or all headers.
+A wallet MUST ignore a server whose tip height is more than twice the number of target block times (5 minutes) since genesis, plus 10,000: no real chain can be that long, and without the cap a server could make a wallet download fake headers until it ran out of memory. A wallet MUST check that each header's `prev_hash` is the previous header's hash, that the chain starts at the expected genesis block and passes through the release's built-in checkpoints, that each timestamp is above the median of the previous 11 and at most 20 minutes ahead of the wallet's clock, and that `target_bits` follows Scruple's LWMA rule. It follows the chain with the most work, computed from `target_bits`. Phones don't verify RandomX proof of work, which needs too much memory; desktop wallets MAY verify it for some or all headers.
 
 A release checkpoint is a height ending in 999, its block hash and its filter header, built into the wallet. A wallet with a birthday MAY start its first sync at the newest checkpoint below the birthday instead of at genesis. It then trusts that block and filter header and holds nothing below them, but it MUST still fetch the 61 headers before the checkpoint, check that they lead to it, and use them to check the difficulty of the blocks after it. To keep the starting point from revealing a birthday the user typed in, it SHOULD start zero to two checkpoints further back, chosen at random.
 
@@ -170,4 +171,4 @@ A wallet's IP address and timing still reach the servers it talks to. Relays bet
 
 ## 11. Test vectors
 
-Vectors for every structure and message in sections 3 to 6 are still to come. They'll go in `vectors/protocol-v1.json`, checked by an independent script as for filters v1.
+[`vectors/protocol-v1.json`](./vectors/protocol-v1.json) holds an example of every structure and message in sections 3 to 6, with its fields and its encoding, and malformed encodings that decoders must reject. An independent Python implementation of this spec, [`tools/check_protocol_vectors.py`](../tools/check_protocol_vectors.py), checks every vector, and Electuary's own tests check them against its Rust code.
