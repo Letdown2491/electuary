@@ -108,7 +108,7 @@ A bundle serializes as:
 bundle(i) = filter_type || varint(i) || for each height h in the bundle, in order: varint(len(filter(h))) || filter(h)
 ```
 
-with `filter_type = 0x00`. The bundle doesn't repeat the checkpoint: a wallet recomputes it from the previous checkpoint and the bundle's filters, and compares it with the checkpoint servers report. Compression is left to the transport, which the light protocol spec defines.
+with `filter_type = 0x00`. The bundle doesn't repeat the checkpoint: a wallet recomputes it from the previous checkpoint and the bundle's filters, and compares it with the checkpoint servers report. Compression is left to the transport.
 
 The finality depth of 100 blocks is a starting value. It should follow whatever reorg policy Scruple settles on for release checkpoints, and changing it doesn't change this format.
 
@@ -120,13 +120,13 @@ The live stream can summarize a batch of unconfirmed transactions as a filter in
 k = BLAKE3("scruple-mfilter-v1" || u64_le(batch_id))
 ```
 
-`batch_id` is the 64-bit identifier of the batch, which the light protocol spec defines.
+`batch_id` is the 64-bit identifier of the batch, which [protocol v1](./protocol-v1.md) defines.
 
 ## 8. Security notes
 
 - **Omitted elements.** A server that leaves a wallet's address out of a filter hides a payment. Comparing filter headers across servers catches this as long as one server is honest. Wallets SHOULD also recompute the filter of every block they download, decoys included, and compare it with the one they were served.
 - **Miners choose the key.** Keying with the block hash means a miner chooses the key when it chooses a block. That lets a miner aim for false positives on known addresses, which only costs the victim an extra download. It can't hide a real element: an element in the set always matches.
-- **Privacy.** A filter says nothing about any one wallet: every wallet downloads the same filters. Privacy depends on which blocks a wallet then downloads, which the sync rules in the light protocol spec cover.
+- **Privacy.** A filter says nothing about any one wallet: every wallet downloads the same filters. Privacy depends on which blocks a wallet then downloads, which the privacy rules in [protocol v1](./protocol-v1.md) cover.
 
 ## 9. Test vectors
 
