@@ -2,7 +2,7 @@
 # Print release checkpoints for crates/electuary-client/src/checkpoints.rs from a fully synced
 # Electuary server: every block at a height ending in 999 that is at least 100 blocks deep.
 #
-#   tools/make-checkpoints.sh http://127.0.0.1:9750
+#   tools/make-checkpoints.sh http://127.0.0.1:8750
 #
 # Check the output against a second server run by someone else before putting it in a release.
 set -euo pipefail

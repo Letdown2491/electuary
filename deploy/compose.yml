@@ -9,9 +9,9 @@
 # .cookie, for example with a group both can use, or set `user:` to the node's uid.
 services:
   electuary:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile
+    # The release image. To build from source instead, replace this line with
+    # `build: {context: .., dockerfile: deploy/Dockerfile}`.
+    image: ghcr.io/letdown2491/electuary:latest
     network_mode: host
     restart: unless-stopped
     environment:

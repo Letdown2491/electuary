@@ -40,7 +40,7 @@ Run the server next to a Scruple node. It reads the chain and mempool over the n
 target/release/electuary --network mainnet --rpc 127.0.0.1:18332 --rpc-cookie /path/to/node/data/.cookie
 ```
 
-Then restore a wallet from your Scruple recovery phrase. It finds the same addresses as the Scruple wallet:
+Then restore a wallet from your Scruple recovery phrase, or make a new one with `create`. A restored wallet finds the same addresses as the Scruple wallet:
 
 ```bash
 target/release/electuary-wallet restore --server http://127.0.0.1:8750
@@ -53,7 +53,7 @@ target/release/electuary-wallet watch
 
 A new wallet records a birthday, shown with its recovery phrase. Restoring with `--birthday <block>` starts near it instead of at the first block, using checkpoints built into each release; without it, nothing is missed, but the restore takes longer.
 
-Multisig vaults made in Scruple's wallet can be added with `electuary-wallet vault import <file>`, from the vault's `.scruple-vault.json` backup or a file holding its `xslms1:v:` message. `vault list`, `vault receive` and `vault history` then work like their single-key versions, and `balance` shows each vault on its own line.
+Multisig vaults made in Scruple's wallet can be added with `electuary-wallet vault import <file>`, from the vault's `.scruple-vault.json` backup or a file holding its `xslms1:v:` message. `vault list`, `vault receive` and `vault history` then work like their single-key versions, `balance` shows each vault on its own line, and `vault export` prints a vault's backup again.
 
 `watch` stays connected to the server's live stream and prints your balance whenever it changes, including payments that haven't confirmed yet.
 

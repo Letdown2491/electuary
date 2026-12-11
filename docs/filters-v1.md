@@ -1,10 +1,10 @@
 # Compact block filters, version 1
 
-Status: draft · Filter type `0x00`
+Status: implemented in Electuary 0.1.0 · Filter type `0x00`
 
 This document specifies the block filters Electuary servers publish and light wallets match against. A filter is a small, probabilistic summary of the addresses a block pays to or spends from. A wallet tests its own addresses against each filter on the device and downloads a whole block only when one matches, so the server never learns which addresses the wallet owns.
 
-The design follows BIP158's Golomb-coded sets, with BLAKE3 in place of SipHash and an element set suited to Scruple's transactions. Once wallets ship, this format can't change: anything new gets a new filter type and new domain strings, and v1 stays as written.
+The design follows BIP158's Golomb-coded sets, with BLAKE3 in place of SipHash and an element set suited to Scruple's transactions. Wallets now depend on this format, so it can't change: anything new gets a new filter type and new domain strings, and v1 stays as written.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 

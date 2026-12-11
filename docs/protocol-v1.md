@@ -16,7 +16,7 @@ Three rules shape everything below, and any change to this spec should keep them
 
 ## 2. Transport
 
-- **HTTPS** carries every request in section 5. Plain HTTP is allowed only on loopback addresses and for onion services.
+- **HTTPS** carries every request in section 5. Plain HTTP SHOULD be used only on loopback addresses and for onion services, and wallets SHOULD warn the user when a server elsewhere uses it, since anyone on the network path can then see which blocks the wallet fetches.
 - **WebSocket** carries the live stream (section 6), at `wss://<server>/v1/stream`.
 - Every path starts with `/v1`. A server can serve other versions alongside it.
 - Responses SHOULD carry `Access-Control-Allow-Origin: *`, so browser wallets can use any server. Nothing depends on cookies or credentials.
