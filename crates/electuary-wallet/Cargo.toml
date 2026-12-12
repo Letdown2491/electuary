@@ -20,6 +20,8 @@ electuary-client.workspace = true
 electuary-protocol.workspace = true
 futures-util = { version = "0.3", default-features = false }
 hex = "0.4"
+# Shows vault payments as QR codes for phone wallets to scan. No image support needed.
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rpassword = "7"

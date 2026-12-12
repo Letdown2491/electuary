@@ -139,13 +139,46 @@ mine "$C0" 1
 same_as_node a
 W a balance 2>/dev/null | grep -q 'unconfirmed:' && die "A's bump is still pending after it confirmed"
 
+step "a 2-of-3 vault: A proposes a payment, B cosigns, and C sends it"
+VAULT=$(cargo run --quiet --release --locked -p electuary-client --example vault_message -- \
+    devnet 2 10 "$PHRASE_A" "$PHRASE_B" "$PHRASE_C")
+for w in a b c; do
+    echo "$VAULT" | W "$w" vault import - >/dev/null 2>&1 || die "importing the vault into $w failed"
+done
+V0=$(W a vault receive Devnet --offline)
+[ "$(W b vault receive Devnet --offline)" = "$V0" ] || die "the cosigners disagree on the vault's address"
+# Funded by an ordinary payment, which needs one block where mined coins would need three
+# more to mature, and devnet difficulty climbs with every block.
+W a send "$V0" 3 --yes >/dev/null 2>&1 || die "A's payment into the vault failed"
+mine "$B0" 1
+vault_spendable() { W "$1" vault list 2>/dev/null | sed -n 's/^   spendable: \(.*\) XSL$/\1/p'; }
+expect "$(vault_spendable a)" 3 "the vault's balance"
+before=$(spendable c)
+sent=$(W a vault send Devnet "$C0" 1.25 --yes 2>/dev/null)
+PAY=$(grep '^xslms1:p:' <<<"$sent") || die "A's vault payment failed"
+FEE=$(sed -n 's/^Fee \([0-9.]*\) XSL .*/\1/p' <<<"$sent")
+grep -q 'signed by 1 of the 2 needed: cosigner' <<<"$sent" || die "A didn't sign its proposal"
+W a vault status | grep -q '^vault Devnet: payment' || die "A doesn't keep its proposal open"
+W a vault send Devnet "$C0" 2 --yes >/dev/null 2>&1 && die "A proposed a second payment from coins the first one holds"
+SIGNED=$(W b vault sign "$PAY" --yes 2>/dev/null | grep '^xslms1:p:') || die "B couldn't cosign"
+W c vault status "$PAY" "$SIGNED" | grep -q 'It has every signature it needs' || die "C doesn't see enough signatures"
+W c vault submit "$SIGNED" --yes 2>/dev/null | grep -q '^sent: txid' || die "C couldn't send the vault payment"
+mine "$B0" 1
+grains() { jq -n "($1) * 100000000 | round"; }
+expect "$(grains "$(spendable c)")" "$(grains "$before + 1.25")" "C's balance in grains after the vault paid it"
+expect "$(grains "$(vault_spendable a)")" "$(grains "3 - 1.25 - $FEE")" "the vault's balance in grains after paying"
+for w in b c; do expect "$(vault_spendable "$w")" "$(vault_spendable a)" "the vault's balance in $w"; done
+W a vault status | grep -q '^no open payments$' || die "A still holds the sent payment open"
+echo "ok: the vault payment went through, and every cosigner sees the same balance"
+
 step "restoring A from its phrase finds the same balance"
 echo "$PHRASE_A" | W a2 restore --server http://127.0.0.1:8750 >/dev/null 2>&1 || die "second restore failed"
 expect "$(spendable a2)" "$(spendable a)" "restored A's balance"
 W a2 history --offline | grep -q 'pending' && die "restored wallet shows a pending tx"
 
 step "watching C live while A pays it"
-W c watch >"$WORK/watch.log" 2>&1 &
+# Run directly, not through W, so $! is the wallet itself and `kill` stops it.
+"$E/electuary-wallet" --network devnet --wallet "$WORK/c.wallet" watch >"$WORK/watch.log" 2>&1 &
 WATCH=$!
 PIDS+=($WATCH)
 for _ in $(seq 60); do grep -q '^watching' "$WORK/watch.log" && break; sleep 0.5; done
@@ -179,7 +212,7 @@ curl -sf http://127.0.0.1:9750/metrics | grep -q '^electuary_requests_total{kind
 echo "ok: /health and /metrics report the tip and traffic"
 
 step "checking the server never saw an address"
-for addr in "$A0" "$A38" "$A60" "$B0" "$C0"; do
+for addr in "$A0" "$A38" "$A60" "$B0" "$C0" "$V0"; do
     grep -q "$addr" "$WORK/server.log" && die "the server logged $addr"
 done
 echo "ok: no addresses in the server log"

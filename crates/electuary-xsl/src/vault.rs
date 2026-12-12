@@ -337,12 +337,13 @@ pub fn network_to_wire(network: Network) -> u8 {
     }
 }
 
-fn network_from_wire(v: u8) -> Result<Network, String> {
+/// The network a byte in an `xslms1:` message names.
+pub fn network_from_wire(v: u8) -> Result<Network, String> {
     Ok(match v {
         0 => Network::Mainnet,
         1 => Network::Testnet,
         2 => Network::Devnet,
-        _ => return Err(format!("unknown network {v} in vault message")),
+        _ => return Err(format!("unknown network {v} in the message")),
     })
 }
 
@@ -392,13 +393,20 @@ pub fn wrap(kind: u8, mut body: Vec<u8>) -> String {
     format!("xslms1:{}:{}", kind as char, base64url_encode(&body))
 }
 
-/// The body of an `xslms1:<kind>:` message, after checking its tag.
+/// The body of an `xslms1:<kind>:` message, after checking its tag. The prefix and kind may be in
+/// either case, as Scruple allows, since QR scanners sometimes upper-case them.
 pub fn unwrap(message: &str, kind: u8) -> Result<Vec<u8>, String> {
-    let rest = message
-        .strip_prefix("xslms1:")
-        .ok_or("not an xslms1: message")?;
-    let (k, payload) = rest.split_once(':').ok_or("not an xslms1: message")?;
-    if k.as_bytes() != [kind] {
+    let mut parts = message.splitn(3, ':');
+    let (Some(prefix), Some(k), Some(payload)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err("not an xslms1: message".into());
+    };
+    if !prefix.eq_ignore_ascii_case("xslms1") {
+        return Err("not an xslms1: message".into());
+    }
+    if !(k.len() == 1 && k.as_bytes()[0].eq_ignore_ascii_case(&kind)) {
+        if k.eq_ignore_ascii_case("c") {
+            return Err("this is one frame of an animated QR code, which Electuary can't read: ask for the payment as text or a file".into());
+        }
         return Err(format!(
             "expected an xslms1:{}: message, got xslms1:{k}:",
             kind as char

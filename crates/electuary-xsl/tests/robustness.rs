@@ -160,3 +160,80 @@ fn vault_messages_survive_damage() {
         }
     }
 }
+
+#[test]
+fn payment_messages_survive_damage() {
+    use electuary_xsl::partial::{MultisigDescriptor, PartialInput, PartialSig, PartialTx};
+    use electuary_xsl::types::SpentOutput;
+    use electuary_xsl::vault::{unwrap, wrap};
+
+    let desc = MultisigDescriptor::new(2, vec![[3; PK_LEN], [1; PK_LEN], [2; PK_LEN]]).unwrap();
+    let vault = desc.addr_hash();
+    let input = |height: u64, version: u8, hash: [u8; 32]| PartialInput {
+        outpoint: OutPoint {
+            height,
+            tx_index: 2,
+            out_index: 1,
+        },
+        spent: SpentOutput {
+            txid: [height as u8; 32],
+            output: Output {
+                addr_version: version,
+                addr_hash: hash,
+                amount: 900_000,
+            },
+        },
+        coinbase: height == 7,
+    };
+    let mut p = PartialTx::new(
+        vec![
+            input(7, 2, vault),
+            input(300, 2, vault),
+            input(9, 1, [5; 32]),
+        ],
+        vec![
+            Output {
+                addr_version: 1,
+                addr_hash: [8; 32],
+                amount: 1_000_000,
+            },
+            Output {
+                addr_version: 2,
+                addr_hash: vault,
+                amount: 600_000,
+            },
+        ],
+        vec![desc],
+    )
+    .unwrap();
+    // One signature by a descriptor key and one by a key outside it, so both encodings appear.
+    p.signatures = vec![
+        PartialSig {
+            addr_hash: vault,
+            pubkey: [2; PK_LEN],
+            sig: [6; SIG_LEN],
+        },
+        PartialSig {
+            addr_hash: [5; 32],
+            pubkey: [4; PK_LEN],
+            sig: [7; SIG_LEN],
+        },
+    ];
+    let msg = p.to_xslms(Network::Devnet).unwrap();
+    assert_eq!(PartialTx::from_xslms(&msg).unwrap(), (Network::Devnet, p));
+
+    // Damaged bodies with a correct check, so they reach the decoder. Anything it accepts must
+    // survive another round trip unchanged.
+    let body = unwrap(&msg, b'p').unwrap();
+    for m in mutations(&body, 5_000, 11) {
+        if let Ok((net, decoded)) = PartialTx::from_xslms(&wrap(b'p', m)) {
+            let again = decoded.to_xslms(net).unwrap();
+            assert_eq!(PartialTx::from_xslms(&again).unwrap(), (net, decoded));
+        }
+    }
+    for m in mutations(msg.as_bytes(), 2_000, 12) {
+        if let Ok(s) = std::str::from_utf8(&m) {
+            let _ = PartialTx::from_xslms(s);
+        }
+    }
+}

@@ -21,6 +21,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 use electuary_client::checkpoints::{new_wallet_birthday, release_checkpoints};
+use electuary_client::cosign::{self, Review};
+use electuary_client::state::Spent;
 use electuary_client::state::{PendingTx, WalletState};
 use electuary_client::vault::backup_json;
 use electuary_client::{add_vault, parse_vault, Account, HistoryEntry};
@@ -32,7 +34,8 @@ use electuary_protocol::StreamMessage;
 use electuary_xsl::address::{format_address, parse_address};
 use electuary_xsl::keys::{phrase_from_entropy, MasterSeed};
 use electuary_xsl::params::{Network, GRAINS_PER_XSL};
-use electuary_xsl::types::Transaction;
+use electuary_xsl::partial::PartialTx;
+use electuary_xsl::types::{OutPoint, Transaction};
 use rand_core::{OsRng, RngCore};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -176,6 +179,68 @@ enum VaultCommand {
     Export {
         /// The vault's name or its number in `vault list`.
         vault: String,
+    },
+    /// List a vault's coins, to choose which to spend with `vault send --coin`.
+    Coins {
+        /// The vault's name or its number in `vault list`.
+        vault: String,
+        /// Don't sync first.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Propose a payment from a vault and sign your part. Pass what it prints to the other
+    /// cosigners, as text, a QR code or a file; each signs it with `vault sign`.
+    Send {
+        /// The vault's name or its number in `vault list`.
+        vault: String,
+        /// Recipient address.
+        address: String,
+        /// Amount in XSL (for example 1.5), or "all" to empty the vault.
+        amount: String,
+        /// Fee rate in grains per byte.
+        #[arg(long, default_value_t = 1)]
+        fee_rate: u64,
+        /// Spend exactly this coin, as `vault coins` shows it; repeat for more.
+        #[arg(long = "coin")]
+        coins: Vec<String>,
+        /// Also save the payment to this file, as Scruple's partial.json.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Don't ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Check a payment another cosigner proposed, and add your signature.
+    Sign {
+        /// The payment: an xslms1:p: message, a partial.json file, or - to read standard input.
+        payment: String,
+        /// Also save the signed payment to this file, as Scruple's partial.json.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Don't ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show who has signed a payment. With none given, list this wallet's open payments.
+    Status {
+        /// Payments, as messages, files or the txid of an open payment. Copies of one payment
+        /// signed by different cosigners are combined.
+        payments: Vec<String>,
+    },
+    /// Combine the signed copies of a payment, finish it, and send it.
+    Submit {
+        /// Payments, as messages, files or the txid of an open payment.
+        #[arg(required = true)]
+        payments: Vec<String>,
+        /// Don't ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Forget an open payment, so its coins can go into another. Signatures already given
+    /// stay valid, so anyone holding enough of them could still send it.
+    Cancel {
+        /// The payment's txid, or its start, as `vault status` shows it.
+        txid: String,
     },
 }
 
@@ -534,26 +599,7 @@ async fn main() {
             if !yes && !ask("Send it?") {
                 fail("cancelled");
             }
-            let mut accepted = Vec::new();
-            for server in s.servers() {
-                match server::submit_tx(&server, &raw).await {
-                    Ok(_) => accepted.push(server.label()),
-                    Err(e) => eprintln!("warning: {e}"),
-                }
-            }
-            if accepted.is_empty() {
-                fail("no server accepted the transaction; nothing was sent");
-            }
-            s.contents.state.pending.push(PendingTx {
-                raw,
-                sent_at: now(),
-            });
-            s.save();
-            out!(
-                "sent: txid {} (accepted by {})",
-                hex::encode(payment.tx.txid()),
-                accepted.join(", ")
-            );
+            submit(&mut s, &payment.tx).await;
         }
         Command::Addresses => {
             let s = Session::open(&cli, network);
@@ -640,6 +686,31 @@ async fn main() {
             );
         }
     }
+}
+
+/// Send a signed transaction through every server, and keep it as pending.
+async fn submit(s: &mut Session, tx: &Transaction) {
+    let raw = tx.to_bytes();
+    let mut accepted = Vec::new();
+    for server in s.servers() {
+        match server::submit_tx(&server, &raw).await {
+            Ok(_) => accepted.push(server.label()),
+            Err(e) => eprintln!("warning: {e}"),
+        }
+    }
+    if accepted.is_empty() {
+        fail("no server accepted the transaction; nothing was sent");
+    }
+    s.contents.state.pending.push(PendingTx {
+        raw,
+        sent_at: now(),
+    });
+    s.save();
+    out!(
+        "sent: txid {} (accepted by {})",
+        hex::encode(tx.txid()),
+        accepted.join(", ")
+    );
 }
 
 /// A random delay of `min` to `max` seconds, so a wallet's requests don't line up with the
@@ -848,6 +919,341 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
                 backup_json(&s.contents.state.vaults[v].vault, network, now())
             );
         }
+        VaultCommand::Coins { vault, offline } => {
+            let v = pick_vault(&s, vault);
+            if !offline {
+                s.sync().await;
+            }
+            let state = &s.contents.state;
+            let held: Vec<OutPoint> = state.vaults[v]
+                .open
+                .iter()
+                .flat_map(|p| p.inputs.iter().map(|i| i.outpoint))
+                .collect();
+            let mut any = false;
+            for c in state.coins_in(Account::Vault(v)) {
+                let (Some(op), Spent::No) = (c.outpoint, c.spent) else {
+                    continue;
+                };
+                any = true;
+                let note = if held.contains(&op) {
+                    "  (in an open payment)"
+                } else {
+                    ""
+                };
+                out!(
+                    "{:<18} {:>20}  address {}{note}",
+                    format!("{}:{}:{}", op.height, op.tx_index, op.out_index),
+                    xsl(c.output.amount),
+                    c.key_index
+                );
+            }
+            if !any {
+                out!("no confirmed coins");
+            }
+        }
+        VaultCommand::Send {
+            vault,
+            address,
+            amount,
+            fee_rate,
+            coins,
+            out,
+            yes,
+        } => {
+            let v = pick_vault(&s, vault);
+            let to = parse_address(address, network).unwrap_or_else(|e| fail(e));
+            let amount = if amount == "all" {
+                Amount::All
+            } else {
+                Amount::Exact(parse_xsl(amount).unwrap_or_else(|e| fail(e)))
+            };
+            let only: Vec<OutPoint> = coins
+                .iter()
+                .map(|c| parse_outpoint(c).unwrap_or_else(|e| fail(e)))
+                .collect();
+            s.sync().await;
+            let proposal = cosign::propose(
+                &s.contents.state,
+                v,
+                &to,
+                amount,
+                *fee_rate,
+                (!only.is_empty()).then_some(only.as_slice()),
+            )
+            .unwrap_or_else(|e| fail(e));
+            out!(
+                "Pay {} to {} from vault {}\nFee {} ({} bytes), change {} back to the vault",
+                xsl(proposal.amount),
+                format_address(network, to.version, &to.hash),
+                s.contents.state.vaults[v].vault.name,
+                xsl(proposal.fee),
+                proposal.size,
+                xsl(proposal.change)
+            );
+            let can_sign = s.contents.state.vaults[v].me.is_some();
+            let question = if can_sign {
+                "Propose it and sign your part?"
+            } else {
+                "This wallet only watches the vault. Propose it unsigned?"
+            };
+            if !yes && !ask(question) {
+                fail("cancelled");
+            }
+            let mut payment = proposal.payment;
+            if can_sign {
+                cosign::sign(&s.contents.state, &s.seed(), &mut payment, &mut OsRng)
+                    .unwrap_or_else(|e| fail(e));
+            }
+            cosign::remember(&mut s.contents.state, &payment);
+            s.save();
+            show_payment(&s, &payment, out.as_deref());
+        }
+        VaultCommand::Sign { payment, out, yes } => {
+            let mut payment = read_payments(&s, std::slice::from_ref(payment));
+            s.sync().await;
+            if let Some(open) = cosign::open_payment(&s.contents.state, &payment.txid()) {
+                let _ = payment.merge(&open.clone());
+            }
+            let review = cosign::review(&s.contents.state, &payment).unwrap_or_else(|e| fail(e));
+            show_review(&s, &review);
+            if s.contents.state.vaults[review.vault].me.is_none() {
+                fail("this wallet only watches the vault, so it can't sign");
+            }
+            let question = if review.warnings.is_empty() {
+                "Sign it?"
+            } else {
+                "Sign it anyway?"
+            };
+            if !yes && !ask(question) {
+                fail("cancelled");
+            }
+            let added = cosign::sign(&s.contents.state, &s.seed(), &mut payment, &mut OsRng)
+                .unwrap_or_else(|e| fail(e));
+            if added == 0 {
+                eprintln!("note: you had already signed this payment");
+            }
+            cosign::remember(&mut s.contents.state, &payment);
+            s.save();
+            show_payment(&s, &payment, out.as_deref());
+        }
+        VaultCommand::Status { payments } => {
+            if payments.is_empty() {
+                let mut any = false;
+                for wv in &s.contents.state.vaults {
+                    for p in &wv.open {
+                        any = true;
+                        out!("vault {}: payment {}", wv.vault.name, hex::encode(p.txid()));
+                        if let Ok(review) = cosign::review(&s.contents.state, p) {
+                            print_signers(&s, &review, "   ");
+                        }
+                    }
+                }
+                if !any {
+                    out!("no open payments");
+                }
+            } else {
+                let payment = read_payments(&s, payments);
+                out!("payment {}", hex::encode(payment.txid()));
+                let review =
+                    cosign::review(&s.contents.state, &payment).unwrap_or_else(|e| fail(e));
+                show_review(&s, &review);
+            }
+        }
+        VaultCommand::Submit { payments, yes } => {
+            let mut payment = read_payments(&s, payments);
+            s.sync().await;
+            if let Some(open) = cosign::open_payment(&s.contents.state, &payment.txid()) {
+                let _ = payment.merge(&open.clone());
+            }
+            let review = cosign::review(&s.contents.state, &payment).unwrap_or_else(|e| fail(e));
+            show_review(&s, &review);
+            let tx = cosign::finish(&s.contents.state, &payment).unwrap_or_else(|e| fail(e));
+            let question = if review.warnings.is_empty() {
+                "Send it?"
+            } else {
+                "Send it anyway?"
+            };
+            if !yes && !ask(question) {
+                fail("cancelled");
+            }
+            cosign::forget(&mut s.contents.state, &payment.txid());
+            submit(&mut s, &tx).await;
+        }
+        VaultCommand::Cancel { txid } => {
+            let want = txid.trim().to_ascii_lowercase();
+            let found: Vec<_> = s
+                .contents
+                .state
+                .vaults
+                .iter()
+                .flat_map(|v| &v.open)
+                .map(PartialTx::txid)
+                .filter(|t| want.len() >= 4 && hex::encode(t).starts_with(&want))
+                .collect();
+            match found.as_slice() {
+                [one] => {
+                    cosign::forget(&mut s.contents.state, one);
+                    s.save();
+                    out!(
+                        "forgot payment {}; its coins can go into another",
+                        hex::encode(one)
+                    );
+                }
+                [] => fail("no open payment has that txid; see `vault status`"),
+                _ => fail("several open payments start like that; give more of the txid"),
+            }
+        }
+    }
+}
+
+/// A coin as `vault coins` prints it: `height:tx_index:out_index`.
+fn parse_outpoint(s: &str) -> Result<OutPoint, String> {
+    let parts: Vec<&str> = s.trim().split(':').collect();
+    let bad = || format!("{s:?} isn't a coin; give it as `vault coins` shows it, like 1234:1:0");
+    let [h, t, o] = parts.as_slice() else {
+        return Err(bad());
+    };
+    Ok(OutPoint {
+        height: h.parse().map_err(|_| bad())?,
+        tx_index: t.parse().map_err(|_| bad())?,
+        out_index: o.parse().map_err(|_| bad())?,
+    })
+}
+
+/// Read payments given as messages, files, standard input or open payments' txids, and
+/// combine them into one.
+fn read_payments(s: &Session, args: &[String]) -> PartialTx {
+    let mut combined: Option<PartialTx> = None;
+    for arg in args {
+        let p = if let Some(open) = electuary_xsl::hash_from_hex(arg.trim())
+            .and_then(|t| cosign::open_payment(&s.contents.state, &t))
+        {
+            open.clone()
+        } else {
+            let text = if arg == "-" {
+                let mut t = String::new();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)
+                    .unwrap_or_else(|e| fail(e));
+                t
+            } else if std::path::Path::new(arg).is_file() {
+                std::fs::read_to_string(arg).unwrap_or_else(|e| fail(format!("{arg}: {e}")))
+            } else {
+                arg.clone()
+            };
+            cosign::parse_payment(&text, s.network).unwrap_or_else(|e| fail(e))
+        };
+        match &mut combined {
+            None => combined = Some(p),
+            Some(c) => {
+                c.merge(&p).unwrap_or_else(|e| fail(e));
+            }
+        }
+    }
+    combined.unwrap_or_else(|| fail("give a payment"))
+}
+
+/// Who has signed, by cosigner name, and what's still needed.
+fn print_signers(s: &Session, review: &Review, indent: &str) {
+    let state = &s.contents.state;
+    let vault = &state.vaults[review.vault].vault;
+    let owned = state.owned(Account::Vault(review.vault));
+    let vault_addrs: Vec<_> = review
+        .progress
+        .iter()
+        .filter(|p| owned.contains_key(&p.addr_hash))
+        .collect();
+    let signed_all = |c: usize| {
+        vault_addrs.iter().all(|p| {
+            p.signed
+                .iter()
+                .any(|pk| cosign::cosigner_of(state, review.vault, &p.addr_hash, pk) == Some(c))
+        })
+    };
+    let names: Vec<&str> = (0..vault.cosigners.len())
+        .filter(|&c| signed_all(c))
+        .map(|c| vault.cosigners[c].label.as_str())
+        .collect();
+    let done = review.progress.iter().all(|p| p.done());
+    out!(
+        "{indent}signed by {} of the {} needed{}",
+        names.len(),
+        vault.threshold,
+        if names.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", names.join(", "))
+        }
+    );
+    if done {
+        out!(
+            "{indent}It has every signature it needs. Anyone can now send it with `vault submit`."
+        );
+    }
+}
+
+/// What a payment does, before a cosigner signs or sends it.
+fn show_review(s: &Session, review: &Review) {
+    let state = &s.contents.state;
+    out!("From vault {}:", state.vaults[review.vault].vault.name);
+    for o in &review.paid {
+        out!(
+            "  pay {} to {}",
+            xsl(o.amount),
+            format_address(s.network, o.addr_version, &o.addr_hash)
+        );
+    }
+    if review.change > 0 {
+        out!("  change {} back to the vault", xsl(review.change));
+    }
+    out!(
+        "  fee {} ({} bytes, {} grains a byte)",
+        xsl(review.fee),
+        review.size,
+        review.fee / review.size.max(1) as u64
+    );
+    print_signers(s, review, "  ");
+    for w in &review.warnings {
+        eprintln!("warning: {w}");
+    }
+}
+
+/// Print a payment for the other cosigners: as a message, as a QR code when it fits in one and
+/// someone is looking, and as a file if asked.
+fn show_payment(s: &Session, payment: &PartialTx, file: Option<&std::path::Path>) {
+    let msg = payment.to_xslms(s.network).unwrap_or_else(|e| fail(e));
+    let review = cosign::review(&s.contents.state, payment).ok();
+    if let Some(r) = &review {
+        print_signers(s, r, "");
+    }
+    if let Some(path) = file {
+        std::fs::write(path, cosign::payment_json(payment) + "\n")
+            .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+        eprintln!("saved to {}", path.display());
+    }
+    out!("\n{msg}\n");
+    if std::io::stderr().is_terminal() {
+        match qrcode::QrCode::with_error_correction_level(&msg, qrcode::EcLevel::L) {
+            Ok(code) => {
+                // Light modules drawn solid, for the usual dark terminal.
+                let art = code
+                    .render::<qrcode::render::unicode::Dense1x2>()
+                    .dark_color(qrcode::render::unicode::Dense1x2::Light)
+                    .light_color(qrcode::render::unicode::Dense1x2::Dark)
+                    .quiet_zone(true)
+                    .build();
+                eprintln!("{art}");
+                eprintln!("Scan it with a cosigner's Scruple wallet, or pass on the text above.");
+            }
+            Err(_) => {
+                eprintln!("too big for one QR code: pass on the text above, or save it with --out")
+            }
+        }
+    }
+    if !review.is_some_and(|r| r.progress.iter().all(|p| p.done())) {
+        eprintln!(
+            "Pass it to another cosigner to sign with `vault sign`, or in their Scruple wallet."
+        );
     }
 }
 

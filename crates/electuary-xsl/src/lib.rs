@@ -15,6 +15,7 @@ pub mod codec;
 pub mod filter;
 pub mod keys;
 pub mod params;
+pub mod partial;
 pub mod pow;
 pub mod tx;
 pub mod types;

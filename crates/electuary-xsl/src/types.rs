@@ -81,13 +81,13 @@ pub struct OutPoint {
 }
 
 impl OutPoint {
-    fn encode(&self, out: &mut Vec<u8>) {
+    pub(crate) fn encode(&self, out: &mut Vec<u8>) {
         write_varint(out, self.height);
         write_varint(out, u64::from(self.tx_index));
         write_varint(out, u64::from(self.out_index));
     }
 
-    fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+    pub(crate) fn decode(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         Ok(Self {
             height: r.varint()?,
             tx_index: r.varint_max(u64::from(u32::MAX))? as u32,
@@ -275,7 +275,7 @@ impl Transaction {
         self.coinbase_height.is_some()
     }
 
-    fn encode_body(&self, out: &mut Vec<u8>) {
+    pub(crate) fn encode_body(&self, out: &mut Vec<u8>) {
         match self.coinbase_height {
             Some(h) => {
                 out.push(1);

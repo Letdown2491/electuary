@@ -956,6 +956,8 @@ pub async fn sync<S: Server>(
             .warnings
             .push(format!("couldn't check for double-spends: {e}")),
     }
+    // Open vault payments whose coins are now spent are done with, one way or another.
+    crate::cosign::prune(state);
     report.tip_height = state.tip_height().unwrap_or(0);
     Ok(report)
 }

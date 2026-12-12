@@ -407,3 +407,217 @@ fn vaults_match_scruple() {
         assert_eq!(ours.to_xslms(Network::Testnet, session), msg);
     }
 }
+
+/// Vault payments: Electuary and Scruple build the same payment from the same coins, read and
+/// write each other's `partial.json` and `xslms1:p:` messages byte for byte, and a payment
+/// signed once by each finishes into a transaction Scruple accepts.
+#[test]
+fn vault_payments_match_scruple() {
+    use electuary_client::cosign;
+    use electuary_client::state::{WalletState, WalletTx};
+    use electuary_client::Amount;
+    use electuary_xsl::address::Address;
+    use electuary_xsl::partial::PartialTx;
+    use scruple::multisig_qr::{CosignRequestPayload, CosignerRole as SRole, MultisigQrMessage};
+    use scruple::wallet::{
+        MultisigDescriptor as SDesc, MultisigVault, PartialTx as SPartialTx, VaultBackupConfig,
+    };
+    use std::collections::BTreeMap;
+
+    let phrases = [
+        PHRASE,
+        "legal winner thank year wave sausage worth useful legal winner thank year wave \
+         sausage worth useful legal winner thank year wave sausage worth title",
+        "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd \
+         amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless",
+    ];
+    let account = 2;
+    let pools: Vec<Vec<[u8; 83]>> = phrases
+        .iter()
+        .map(|p| {
+            let seed = MasterSeed::from_phrase(p).unwrap();
+            (0..6)
+                .map(|i| seed.vault_key_at(account, i).pubkey)
+                .collect()
+        })
+        .collect();
+    let theirs = MultisigVault::new_with_pools(
+        "Shared".into(),
+        2,
+        account,
+        pools
+            .iter()
+            .zip([SRole::Desktop, SRole::Phone, SRole::OfflineBackup])
+            .zip(["pc", "phone", "paper"])
+            .map(|((pool, role), label)| (label.to_string(), role, pool.clone(), None))
+            .collect(),
+        1_700_000_000,
+    )
+    .unwrap();
+    let json = VaultBackupConfig::from_vault(SNetwork::Testnet, &theirs)
+        .unwrap()
+        .to_json_pretty()
+        .unwrap();
+    let vault = electuary_client::parse_vault(&json, Network::Testnet).unwrap();
+
+    // A wallet holding the first phrase, with three vault coins at addresses 0, 2 and 4 from
+    // made-up earlier transactions, synced well past them.
+    let seed = MasterSeed::from_phrase(phrases[0]).unwrap();
+    let mut state = WalletState::new(Network::Testnet);
+    let v = electuary_client::add_vault(&mut state, vault.clone(), &seed).unwrap();
+    assert!(state.vaults[v].me.is_some());
+    let amounts = [(0u32, 30_000_000u64), (2, 50_000_000), (4, 7_000_000)];
+    let mut utxos: HashMap<SOutPoint, SUtxo> = HashMap::new();
+    for (n, (index, amount)) in amounts.iter().enumerate() {
+        let height = 40 + n as u64;
+        let creator = Transaction {
+            coinbase_height: None,
+            inputs: vec![OutPoint {
+                height: 1,
+                tx_index: 1,
+                out_index: n as u32,
+            }],
+            outputs: vec![Output {
+                addr_version: 2,
+                addr_hash: vault.addr_hash_at(*index),
+                amount: *amount,
+            }],
+            auth: vec![],
+        };
+        state.txs.push(WalletTx {
+            height,
+            tx_index: 1,
+            raw: creator.to_bytes(),
+        });
+        utxos.insert(
+            SOutPoint {
+                height,
+                tx_index: 1,
+                out_index: 0,
+            },
+            SUtxo {
+                txid: creator.txid(),
+                output: SOutput::new_v2(vault.addr_hash_at(*index), *amount),
+                is_coinbase: false,
+            },
+        );
+    }
+    state.block_hashes = vec![[0u8; 32]; 100];
+    state.filters = vec![Vec::new(); 100];
+
+    let descs: BTreeMap<[u8; 32], SDesc> = [0u32, 2, 4]
+        .iter()
+        .map(|&i| {
+            (
+                theirs.addr_hash_at(i).unwrap(),
+                theirs.descriptor_at(i).unwrap(),
+            )
+        })
+        .collect();
+    let spendable: Vec<(SOutPoint, SUtxo)> = utxos.iter().map(|(o, u)| (*o, u.clone())).collect();
+    let recipient = [0x42u8; 32];
+    let to = Address {
+        network: Some(Network::Testnet),
+        version: 1,
+        hash: recipient,
+    };
+    let change = theirs.addr_hash_at(1).unwrap();
+
+    // The same payment from the same coins: an exact amount needing two coins, everything,
+    // and a higher fee rate.
+    for (amount, rate) in [
+        (Some(60_000_000u64), 1u64),
+        (None, 1),
+        (Some(35_000_000), 7),
+    ] {
+        let (ptx, preview) = SPartialTx::propose_multi_with_fee_rate(
+            &descs, change, &spendable, 1, recipient, amount, rate, None, false,
+        )
+        .unwrap();
+        let ours = cosign::propose(
+            &state,
+            v,
+            &to,
+            amount.map_or(Amount::All, Amount::Exact),
+            rate,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            cosign::payment_json(&ours.payment),
+            serde_json::to_string_pretty(&ptx).unwrap()
+        );
+        assert_eq!((ours.fee, ours.size), (preview.fee, preview.exact_bytes));
+        assert_eq!(ours.payment.sighash().unwrap(), ptx.sighash().unwrap());
+    }
+
+    // Electuary proposes and signs; Scruple reads the message, cosigns, and finishes.
+    let mut ours = cosign::propose(&state, v, &to, Amount::Exact(60_000_000), 1, None)
+        .unwrap()
+        .payment;
+    let review = cosign::review(&state, &ours).unwrap();
+    assert!(review.warnings.is_empty(), "{:?}", review.warnings);
+    assert_eq!(review.paid.len(), 1);
+    let mut rng = ChaCha20Rng::from_seed([9u8; 32]);
+    assert_eq!(cosign::sign(&state, &seed, &mut ours, &mut rng).unwrap(), 2);
+    let msg = ours.to_xslms(Network::Testnet).unwrap();
+    let MultisigQrMessage::CosignRequest(req) = MultisigQrMessage::decode(&msg).unwrap() else {
+        panic!("not a cosign request");
+    };
+    assert_eq!(
+        CosignRequestPayload::new(SNetwork::Testnet, req.partial_tx.clone())
+            .unwrap()
+            .encode()
+            .unwrap(),
+        msg
+    );
+    let mut theirs_ptx = req.partial_tx;
+    assert_eq!(
+        theirs_ptx
+            .sign_with_ephemeral_mnemonic(phrases[1], &theirs)
+            .unwrap(),
+        2
+    );
+    let tx = theirs_ptx.finalize().unwrap();
+    let params = NetworkParams::for_network(SNetwork::Testnet);
+    ChainState::validate_tx(&params, &tx, &utxos, 100).expect("Scruple accepts it");
+
+    // Scruple's half-signed file, read by Electuary, merged with our copy and finished here,
+    // gives the same transaction.
+    let their_json = serde_json::to_string_pretty(&theirs_ptx).unwrap();
+    let back = cosign::parse_payment(&their_json, Network::Testnet).unwrap();
+    assert_eq!(cosign::payment_json(&back), their_json);
+    let mut merged = ours.clone();
+    assert_eq!(merged.merge(&back).unwrap(), 2);
+    assert!(merged.progress().unwrap().iter().all(|p| p.done()));
+    let finished = cosign::finish(&state, &merged).unwrap();
+    assert_eq!(finished.to_bytes(), tx.to_bytes());
+
+    // Scruple proposes and signs first; Electuary cosigns and Scruple finishes it.
+    let (mut sp, _) = SPartialTx::propose_multi_with_fee_rate(
+        &descs, change, &spendable, 1, recipient, None, 2, None, false,
+    )
+    .unwrap();
+    sp.sign_with_ephemeral_mnemonic(phrases[2], &theirs)
+        .unwrap();
+    let msg = CosignRequestPayload::new(SNetwork::Testnet, sp)
+        .unwrap()
+        .encode()
+        .unwrap();
+    let mut p = cosign::parse_payment(&msg, Network::Testnet).unwrap();
+    assert_eq!(p.to_xslms(Network::Testnet).unwrap(), msg);
+    assert!(cosign::parse_payment(&msg, Network::Mainnet).is_err());
+    cosign::sign(&state, &seed, &mut p, &mut rng).unwrap();
+    let file: SPartialTx = serde_json::from_str(&cosign::payment_json(&p)).unwrap();
+    let tx = file.finalize().unwrap();
+    ChainState::validate_tx(&params, &tx, &utxos, 100).expect("Scruple accepts it");
+    assert_eq!(
+        cosign::finish(&state, &p).unwrap().to_bytes(),
+        tx.to_bytes()
+    );
+
+    // A payment that changes after signing can't borrow the old signatures.
+    let (_, mut tampered) = PartialTx::from_xslms(&msg).unwrap();
+    tampered.outputs[0].amount -= 1;
+    assert!(tampered.finalize().is_err());
+}

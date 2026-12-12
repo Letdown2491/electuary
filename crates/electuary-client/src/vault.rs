@@ -3,6 +3,7 @@
 
 use electuary_xsl::keys::MasterSeed;
 use electuary_xsl::params::Network;
+use electuary_xsl::partial::PartialTx;
 use electuary_xsl::types::PK_LEN;
 use electuary_xsl::vault::{base64url_decode, base64url_encode, Cosigner, CosignerRole, Vault};
 use electuary_xsl::Hash32;
@@ -24,6 +25,29 @@ pub struct WalletVault {
     /// Whether a sync has looked for its transactions yet.
     #[serde(default)]
     pub scanned: bool,
+    /// Payments this wallet proposed or signed that haven't been submitted. Their coins are
+    /// kept out of new proposals until they're spent or the payment is cancelled.
+    #[serde(default, with = "as_payments")]
+    pub open: Vec<PartialTx>,
+}
+
+mod as_payments {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(v: &[PartialTx], s: S) -> Result<S::Ok, S::Error> {
+        // As for the vault, the network byte doesn't matter here.
+        let msgs: Result<Vec<String>, String> =
+            v.iter().map(|p| p.to_xslms(Network::Mainnet)).collect();
+        msgs.map_err(serde::ser::Error::custom)?.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PartialTx>, D::Error> {
+        Vec::<String>::deserialize(d)?
+            .iter()
+            .map(|m| PartialTx::from_xslms(m).map(|(_, p)| p))
+            .collect::<Result<_, _>>()
+            .map_err(serde::de::Error::custom)
+    }
 }
 
 mod as_message {
@@ -243,6 +267,7 @@ pub fn add_vault(state: &mut WalletState, vault: Vault, seed: &MasterSeed) -> Re
         vault,
         me,
         scanned: false,
+        open: Vec::new(),
     });
     Ok(state.vaults.len() - 1)
 }

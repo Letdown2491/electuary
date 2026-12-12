@@ -10,6 +10,7 @@
 
 pub mod bump;
 pub mod checkpoints;
+pub mod cosign;
 pub mod send;
 pub mod server;
 pub mod state;

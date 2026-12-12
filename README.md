@@ -66,6 +66,17 @@ A new wallet records a birthday, shown with its recovery phrase. Restoring with 
 
 Multisig vaults made in Scruple's wallet can be added with `electuary-wallet vault import <file>`, from the vault's `.scruple-vault.json` backup or a file holding its `xslms1:v:` message. `vault list`, `vault receive` and `vault history` then work like their single-key versions, `balance` shows each vault on its own line, and `vault export` prints a vault's backup again.
 
+Spending from a vault takes signatures from several cosigners, and works with Scruple's own wallets on desktop and Android:
+
+```bash
+electuary-wallet vault send <vault> <address> 1.5   # propose a payment and sign your part
+electuary-wallet vault sign <payment>               # check another cosigner's payment and sign it
+electuary-wallet vault status <payment>             # who has signed so far
+electuary-wallet vault submit <payment>             # finish it and send it once enough have signed
+```
+
+A payment travels as an `xslms1:p:` message, printed as text and shown as a QR code for a phone to scan, or as Scruple's `partial.json` with `--out`. Wherever a payment is expected, you can give the message, a file, or `-` for standard input. Before you sign, the wallet checks the payment against the chain it follows, confirms that change really goes back to the vault, and warns about anything unusual, such as a high fee. Coins in a payment that hasn't been sent are kept out of new ones; `vault cancel` releases them.
+
 `watch` stays connected to the server's live stream and prints your balance whenever it changes, including payments that haven't confirmed yet.
 
 The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. One server is enough to start. Give `--server` a second time, for a server run by someone else, and the wallet double-checks one against the other; `electuary-wallet servers --set <url> --set <url>` changes the list later. Public servers are listed at [electuary.xyz](https://electuary.xyz/). Use `https://` for any server not on your own machine: the wallet warns about plain `http://`, which lets anyone on the network see which blocks it fetches.
@@ -77,7 +88,9 @@ The server listens on localhost only. To let other people's wallets use it, foll
 ### What this version leaves out
 
 - **Raw double-spend proofs.** The node only reports which transactions conflict, so wallets get an alert rather than a proof they can check. Fee bumps reach the stream only when they're submitted through the same server.
-- **Spending from multisig vaults.** The wallet can import a vault made in Scruple's wallet, watch its balance and give out its addresses, but cosigning a payment from it comes in a later release.
+- **Creating vaults.** The wallet can watch and spend from a vault made in Scruple's wallet, but setting one up still happens there.
+- **Fee bumps on vault payments.** Raising a vault payment's fee would need the cosigners to sign again, so `bump` works only for single-key payments.
+- **Animated QR codes.** A vault payment too big for one QR code goes out as text or a file instead.
 
 ## Testing
 
