@@ -1,5 +1,5 @@
-//! `xsl-core` against the real `scruple` crate: every encoding, hash, key and address must
-//! match byte for byte, and transactions `xsl-core` signs must pass Scruple's own validation.
+//! `electuary-xsl` against the real `scruple` crate: every encoding, hash, key and address must
+//! match byte for byte, and transactions `electuary-xsl` signs must pass Scruple's own validation.
 
 use std::collections::HashMap;
 
@@ -17,12 +17,12 @@ use scruple::types::{
     Utxo as SUtxo,
 };
 use serde_json::Value;
-use xsl_core::address::{format_address, parse_address};
-use xsl_core::filter::block_filter;
-use xsl_core::keys::MasterSeed;
-use xsl_core::params::Network;
-use xsl_core::tx::{sign_spend, signed_size, unsigned_spend, Coin};
-use xsl_core::types::{Block, OutPoint, Output, SpentOutput, Transaction};
+use electuary_xsl::address::{format_address, parse_address};
+use electuary_xsl::filter::block_filter;
+use electuary_xsl::keys::MasterSeed;
+use electuary_xsl::params::Network;
+use electuary_xsl::tx::{sign_spend, signed_size, unsigned_spend, Coin};
+use electuary_xsl::types::{Block, OutPoint, Output, SpentOutput, Transaction};
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon \
     abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
@@ -68,7 +68,7 @@ fn genesis_blocks_match() {
 #[test]
 fn blocks_decode_and_hash_identically() {
     for bytes in vector_blocks() {
-        let ours = Block::from_bytes(&bytes).expect("xsl-core decodes");
+        let ours = Block::from_bytes(&bytes).expect("electuary-xsl decodes");
         let theirs = SBlock::from_bytes(&bytes).expect("scruple decodes");
         assert_eq!(ours.to_bytes(), bytes);
         assert_eq!(ours.header.block_hash(), theirs.header.block_hash());
@@ -80,7 +80,7 @@ fn blocks_decode_and_hash_identically() {
         for (a, b) in ours.transactions.iter().zip(&theirs.transactions) {
             check_tx(a, b);
         }
-        // Filters built from xsl-core's decoded block agree with the vectors' own filter.
+        // Filters built from electuary-xsl's decoded block agree with the vectors' own filter.
         assert!(!block_filter(&ours).is_empty());
     }
 }
@@ -132,7 +132,7 @@ fn hd_keys_and_addresses_match() {
     }
 }
 
-/// Build a spend with xsl-core and check it with Scruple's consensus and policy checks.
+/// Build a spend with electuary-xsl and check it with Scruple's consensus and policy checks.
 #[test]
 fn signed_spends_pass_scruple_validation() {
     let params = NetworkParams::for_network(SNetwork::Mainnet);
@@ -223,7 +223,7 @@ fn signed_spends_pass_scruple_validation() {
 
     // Electuary's pre-check agrees with Scruple's validation, for the good spend and for
     // broken ones.
-    use xsl_core::check::{check_spend, SpentCoin};
+    use electuary_xsl::check::{check_spend, SpentCoin};
     let maturity = params.coinbase_maturity;
     let ours = |coinbase: bool| -> Vec<SpentCoin> {
         ordered
@@ -238,7 +238,7 @@ fn signed_spends_pass_scruple_validation() {
     assert_eq!(check_spend(&tx, &ours(false), 100, maturity), Ok(1_000_000));
 
     let mut forged = tx.clone();
-    if let xsl_core::types::TxAuth::SingleSig { sig, .. } = &mut forged.auth[0] {
+    if let electuary_xsl::types::TxAuth::SingleSig { sig, .. } = &mut forged.auth[0] {
         sig[100] ^= 1;
     }
     assert!(check_spend(&forged, &ours(false), 100, maturity).is_err());
@@ -271,7 +271,7 @@ fn signed_spends_pass_scruple_validation() {
 fn difficulty_matches_scruple() {
     use rand_core::RngCore;
     use scruple::pow as spow;
-    use xsl_core::pow;
+    use electuary_xsl::pow;
 
     let mut rng = ChaCha20Rng::from_seed([3u8; 32]);
     for (net, snet) in NETWORKS {
@@ -294,9 +294,9 @@ fn difficulty_matches_scruple() {
             };
             let window = &theirs[theirs.len().saturating_sub(61)..];
             let bits = spow::next_target_bits(&params, window);
-            let ours_window: Vec<xsl_core::types::BlockHeader> = window
+            let ours_window: Vec<electuary_xsl::types::BlockHeader> = window
                 .iter()
-                .map(|h| xsl_core::types::BlockHeader::from_bytes(&h.to_bytes()).unwrap())
+                .map(|h| electuary_xsl::types::BlockHeader::from_bytes(&h.to_bytes()).unwrap())
                 .collect();
             assert_eq!(pow::next_target_bits(net, &ours_window), bits);
             assert_eq!(
@@ -402,7 +402,7 @@ fn vaults_match_scruple() {
             .unwrap()
             .encode()
             .unwrap();
-        let (net, decoded) = xsl_core::vault::Vault::from_xslms(&msg).unwrap();
+        let (net, decoded) = electuary_xsl::vault::Vault::from_xslms(&msg).unwrap();
         assert_eq!((net, &decoded), (Network::Testnet, &ours));
         assert_eq!(ours.to_xslms(Network::Testnet, session), msg);
     }

@@ -1,11 +1,11 @@
 //! Choosing coins and building a signed payment.
 
+use electuary_xsl::address::Address;
+use electuary_xsl::keys::{KeyPair, MasterSeed};
+use electuary_xsl::params::{DUST_FLOOR, MAX_TX_SIZE, MIN_RELAY_FEE_PER_BYTE};
+use electuary_xsl::tx::{sign_spend, signed_size, unsigned_spend, Coin};
+use electuary_xsl::types::{Output, SpentOutput, Transaction, ADDR_VERSION_V1};
 use rand_core::{CryptoRng, RngCore};
-use xsl_core::address::Address;
-use xsl_core::keys::{KeyPair, MasterSeed};
-use xsl_core::params::{DUST_FLOOR, MAX_TX_SIZE, MIN_RELAY_FEE_PER_BYTE};
-use xsl_core::tx::{sign_spend, signed_size, unsigned_spend, Coin};
-use xsl_core::types::{Output, SpentOutput, Transaction, ADDR_VERSION_V1};
 
 use crate::state::{Spent, WalletState};
 use crate::Error;

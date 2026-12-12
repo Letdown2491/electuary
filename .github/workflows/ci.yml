@@ -64,7 +64,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build the wallet crates for wasm32
-        run: cargo build --locked --target wasm32-unknown-unknown -p xsl-core -p electuary-protocol -p electuary-client
+        run: cargo build --locked --target wasm32-unknown-unknown -p electuary-xsl -p electuary-protocol -p electuary-client
 
   filter-vectors-python:
     name: Test vectors (independent Python checks)
@@ -120,7 +120,7 @@ jobs:
           cargo fmt -- --check
           cargo clippy --locked --release --all-targets -- -D warnings
 
-      - name: Test xsl-core against the scruple crate
+      - name: Test electuary-xsl against the scruple crate
         working-directory: tools/scruple-compat
         run: cargo test --locked --release
 

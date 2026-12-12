@@ -2,10 +2,10 @@
 //! 1,000 blocks. A wallet's chain must pass through every one of them, and a wallet with a
 //! birthday starts syncing at one instead of at genesis.
 
+use electuary_xsl::params::Network;
+use electuary_xsl::Hash32;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
-use xsl_core::params::Network;
-use xsl_core::Hash32;
 
 use crate::state::hex_bytes;
 
@@ -55,7 +55,7 @@ pub fn release_checkpoints(network: Network) -> Vec<Checkpoint> {
 }
 
 fn decode(s: &str) -> Hash32 {
-    xsl_core::hash_from_hex(s).expect("checkpoints are 32-byte hex")
+    electuary_xsl::hash_from_hex(s).expect("checkpoints are 32-byte hex")
 }
 
 /// The birthday to give a wallet made now: the block after this release's newest checkpoint.

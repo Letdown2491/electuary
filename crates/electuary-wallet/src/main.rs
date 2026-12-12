@@ -29,11 +29,11 @@ use electuary_client::{
     Error, Progress, Server, SyncOptions,
 };
 use electuary_protocol::StreamMessage;
+use electuary_xsl::address::{format_address, parse_address};
+use electuary_xsl::keys::{phrase_from_entropy, MasterSeed};
+use electuary_xsl::params::{Network, GRAINS_PER_XSL};
+use electuary_xsl::types::Transaction;
 use rand_core::{OsRng, RngCore};
-use xsl_core::address::{format_address, parse_address};
-use xsl_core::keys::{phrase_from_entropy, MasterSeed};
-use xsl_core::params::{Network, GRAINS_PER_XSL};
-use xsl_core::types::Transaction;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::http::HttpServer;
@@ -597,7 +597,7 @@ async fn main() {
             fee_rate,
             yes,
         } => {
-            let old = xsl_core::hash_from_hex(txid.trim())
+            let old = electuary_xsl::hash_from_hex(txid.trim())
                 .unwrap_or_else(|| fail("give the txid as 64 hex characters"));
             let mut s = Session::open(&cli, network);
             s.sync().await;

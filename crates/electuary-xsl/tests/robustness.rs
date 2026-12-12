@@ -1,13 +1,13 @@
 //! Every decoder fed thousands of damaged inputs must answer with an error or a value, never a
 //! panic or a huge allocation, and every value it accepts must encode back to the same bytes.
 
+use electuary_xsl::filter::{block_filter, decode_filter, filter_matches_any};
+use electuary_xsl::params::Network;
+use electuary_xsl::types::{Block, BlockHeader, OutPoint, Output, Transaction, TxAuth, TxBump};
+use electuary_xsl::types::{RbfShrinkProof, PK_LEN, SIG_LEN};
+use electuary_xsl::vault::{base64url_decode, Cosigner, CosignerRole, Vault};
 use rand_chacha::ChaCha20Rng;
 use rand_core::{RngCore, SeedableRng};
-use xsl_core::filter::{block_filter, decode_filter, filter_matches_any};
-use xsl_core::params::Network;
-use xsl_core::types::{Block, BlockHeader, OutPoint, Output, Transaction, TxAuth, TxBump};
-use xsl_core::types::{RbfShrinkProof, PK_LEN, SIG_LEN};
-use xsl_core::vault::{base64url_decode, Cosigner, CosignerRole, Vault};
 
 /// `seed` damaged at random: bytes changed, cut off, inserted or removed.
 pub fn mutations(seed: &[u8], count: usize, rng_seed: u8) -> Vec<Vec<u8>> {
@@ -150,7 +150,7 @@ fn vault_messages_survive_damage() {
     let (prefix, b64) = msg.rsplit_once(':').unwrap();
     let body = base64url_decode(b64).unwrap();
     for m in mutations(&body, 3_000, 6) {
-        let encoded = format!("{prefix}:{}", xsl_core::vault::base64url_encode(&m));
+        let encoded = format!("{prefix}:{}", electuary_xsl::vault::base64url_encode(&m));
         let _ = Vault::from_xslms(&encoded);
     }
     for m in mutations(msg.as_bytes(), 3_000, 7) {

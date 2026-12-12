@@ -10,18 +10,18 @@ use electuary_protocol::{
     encode_tx_list, published_bundles, BatchBody, BlockEntry, DsProofAlert, Fees, MempoolBatch,
     Page, Status, Tip, PAGE_SIZE,
 };
-use rand_chacha::ChaCha20Rng;
-use rand_core::SeedableRng;
-use xsl_core::address::Address;
-use xsl_core::filter::{
+use electuary_xsl::address::Address;
+use electuary_xsl::filter::{
     block_filter, block_filter_elements, build_filter, filter_hash, filter_header,
     mempool_filter_key, BUNDLE_SIZE, GENESIS_PREV_FILTER_HEADER,
 };
-use xsl_core::keys::MasterSeed;
-use xsl_core::params::{Network, BLOCK_REWARD};
-use xsl_core::pow::next_target_bits;
-use xsl_core::types::{Block, BlockHeader, Output, Transaction};
-use xsl_core::Hash32;
+use electuary_xsl::keys::MasterSeed;
+use electuary_xsl::params::{Network, BLOCK_REWARD};
+use electuary_xsl::pow::next_target_bits;
+use electuary_xsl::types::{Block, BlockHeader, Output, Transaction};
+use electuary_xsl::Hash32;
+use rand_chacha::ChaCha20Rng;
+use rand_core::SeedableRng;
 
 const PHRASE: &str = "legal winner thank year wave sausage worth useful legal winner thank \
     year wave sausage worth useful legal winner thank year wave sausage worth title";
@@ -607,7 +607,7 @@ fn double_spend_alerts_on_the_wallets_coins_are_shown() {
     push_block(&mut chain, STRANGER, vec![]);
     let server = Mock::new("honest", chain);
     let alert = |height| DsProofAlert {
-        outpoint: xsl_core::types::OutPoint {
+        outpoint: electuary_xsl::types::OutPoint {
             height,
             tx_index: 0,
             out_index: 0,
@@ -670,7 +670,7 @@ fn fee_bumps_keep_the_payment_and_pay_more() {
         1,
         "the change shrank, so it needs a proof"
     );
-    let decoded = xsl_core::types::TxBump::from_bytes(&fb.bump.to_bytes()).unwrap();
+    let decoded = electuary_xsl::types::TxBump::from_bytes(&fb.bump.to_bytes()).unwrap();
     assert_eq!(decoded, fb.bump);
 
     // Once replaced, the bump is what's pending, and the old one can't be bumped again.
@@ -809,7 +809,7 @@ fn push_vault_block(chain: &mut Vec<Block>, to: Hash32) {
 fn imported_vaults_find_their_payments_and_keep_their_own_balance() {
     use electuary_client::vault::{add_vault, backup_json, parse_vault};
     use electuary_client::Account;
-    use xsl_core::vault::{Cosigner, CosignerRole, Vault};
+    use electuary_xsl::vault::{Cosigner, CosignerRole, Vault};
 
     let seed = MasterSeed::from_phrase(PHRASE).unwrap();
     // Only key 0 of our pool needs to be real, to recognise the wallet as a cosigner; the

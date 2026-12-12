@@ -5,9 +5,9 @@
 //! protocol, run this test with `ELECTUARY_WRITE_VECTORS=1`.
 
 use electuary_protocol::*;
+use electuary_xsl::params::Network;
+use electuary_xsl::types::OutPoint;
 use serde_json::{json, Value};
-use xsl_core::params::Network;
-use xsl_core::types::OutPoint;
 
 fn path() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/vectors/protocol-v1.json")

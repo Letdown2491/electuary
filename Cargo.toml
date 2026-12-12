@@ -1,14 +1,21 @@
 [workspace]
 resolver = "2"
-members = ["crates/xsl-core", "crates/electuary-protocol", "crates/electuary-client", "crates/electuary-server", "crates/electuary-wallet"]
+members = ["crates/electuary-xsl", "crates/electuary-protocol", "crates/electuary-client", "crates/electuary-server", "crates/electuary-wallet"]
 exclude = ["tools/scruple-compat"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Letdown2491/electuary"
+homepage = "https://electuary.xyz"
 authors = ["Letdown2491"]
+
+# The crates depend on each other through these, so each published crate names an exact version.
+[workspace.dependencies]
+electuary-xsl = { path = "crates/electuary-xsl", version = "=0.1.2" }
+electuary-protocol = { path = "crates/electuary-protocol", version = "=0.1.2" }
+electuary-client = { path = "crates/electuary-client", version = "=0.1.2" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -85,6 +85,28 @@ jobs:
             --title "Electuary $GITHUB_REF_NAME" --generate-notes \
             electuary-*.tar.gz SHA256SUMS
 
+  crates:
+    name: Publish the crates
+    # After the GitHub release, so the code on crates.io always matches a published release.
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check the tag matches the crates' version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "electuary-client") | .version')
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME doesn't match version $version"; exit 1; }
+      - name: Publish to crates.io
+        # Publishes every crate in dependency order, and waits for each to appear before the next.
+        run: cargo publish --workspace --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.ELECTUARY_CARGO_TOKEN }}
+
   image:
     name: Container image
     needs: build

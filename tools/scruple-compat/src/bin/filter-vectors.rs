@@ -3,7 +3,7 @@
 //! The blocks are built and encoded with the real `scruple` crate: real HD keys, real SQIsign
 //! signatures over real sighashes, and Scruple's own Merkle roots and block hashes. The filter
 //! set of each block is taken from Scruple's types (`Output::addr_hash`, `TxAuth::addr_hash`),
-//! and the filters are built with `xsl-core`. `tools/check_filter_vectors.py` then checks every
+//! and the filters are built with `electuary-xsl`. `tools/check_filter_vectors.py` then checks every
 //! value from the raw block bytes alone, with code that shares nothing with either crate.
 //!
 //! Signing uses a seeded ChaCha20 RNG, so running this twice gives identical output.
@@ -24,7 +24,7 @@ use scruple::params::{Network, NetworkParams, BLOCK_REWARD, BLOCK_VERSION};
 use scruple::types::{Block, BlockHeader, OutPoint, Output, Transaction, TxAuth, Utxo};
 use serde_json::{json, Value};
 use sqisign_rs::{Level1, SigningKey};
-use xsl_core::filter;
+use electuary_xsl::filter;
 
 const SCRUPLE_TAG: &str = "v0.0.6";
 const BLOCK_SPACING_SECS: u64 = 300;

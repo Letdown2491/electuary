@@ -6,15 +6,18 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-publish = false
+homepage.workspace = true
+readme = "README.md"
+keywords = ["scruple", "wallet", "light-client", "privacy", "compact-filters"]
+categories = ["cryptography::cryptocurrencies"]
 
 [dependencies]
-electuary-protocol = { path = "../electuary-protocol" }
+electuary-protocol.workspace = true
 hex = "0.4"
 rand_core = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-xsl-core = { path = "../xsl-core" }
+electuary-xsl.workspace = true
 
 [dev-dependencies]
 pollster = "0.4"

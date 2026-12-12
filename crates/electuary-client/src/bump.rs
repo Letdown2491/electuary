@@ -2,14 +2,16 @@
 //! does (Ownership-Proven First-Seen-Safe RBF). Every output that pays someone else stays
 //! exactly as it was, so a bump never takes money back from a recipient.
 
-use rand_core::{CryptoRng, RngCore};
-use xsl_core::params::{DUST_FLOOR, MAX_STANDARD_TX_OUTPUTS, MAX_TX_SIZE, MIN_RELAY_FEE_PER_BYTE};
-use xsl_core::tx::{signed_size, unsigned_spend, Coin};
-use xsl_core::types::{
+use electuary_xsl::params::{
+    DUST_FLOOR, MAX_STANDARD_TX_OUTPUTS, MAX_TX_SIZE, MIN_RELAY_FEE_PER_BYTE,
+};
+use electuary_xsl::tx::{signed_size, unsigned_spend, Coin};
+use electuary_xsl::types::{
     rbf_shrink_sighash, Output, RbfShrinkProof, SpentOutput, Transaction, TxAuth, TxBump,
     ADDR_VERSION_V1, MAX_TX_IO,
 };
-use xsl_core::Hash32;
+use electuary_xsl::Hash32;
+use rand_core::{CryptoRng, RngCore};
 
 use crate::key_hash;
 use crate::send::{sign_with_wallet, spendable_coins};
@@ -46,7 +48,7 @@ fn required_fee(fee_rate: u64, old_fee: u64, old_size: u64, new_size: u64) -> u6
 /// byte. Takes the extra fee from the wallet's own change when it can, otherwise adds coins.
 pub fn build_bump(
     state: &WalletState,
-    seed: &xsl_core::keys::MasterSeed,
+    seed: &electuary_xsl::keys::MasterSeed,
     txid: &Hash32,
     fee_rate: u64,
     rng: &mut (impl RngCore + CryptoRng),

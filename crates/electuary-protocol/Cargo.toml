@@ -6,10 +6,15 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-publish = false
+homepage.workspace = true
+readme = "README.md"
+keywords = ["scruple", "electuary", "protocol", "wallet", "compact-filters"]
+categories = ["cryptography::cryptocurrencies", "encoding"]
+# Reads docs/vectors from the repository, which a published package doesn't contain.
+exclude = ["tests/vectors.rs"]
 
 [dependencies]
-xsl-core = { path = "../xsl-core" }
+electuary-xsl.workspace = true
 
 [dev-dependencies]
 rand_chacha = "0.3"

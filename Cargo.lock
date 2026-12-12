@@ -431,47 +431,47 @@ dependencies = [
 
 [[package]]
 name = "electuary-client"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "electuary-protocol",
+ "electuary-xsl",
  "hex",
  "pollster",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
- "xsl-core",
 ]
 
 [[package]]
 name = "electuary-protocol"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
+ "electuary-xsl",
  "hex",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
  "serde_json",
- "xsl-core",
 ]
 
 [[package]]
 name = "electuary-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "clap",
  "dirs",
  "electuary-protocol",
+ "electuary-xsl",
  "hex",
  "reqwest",
  "serde_json",
  "tokio",
- "xsl-core",
 ]
 
 [[package]]
 name = "electuary-wallet"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -479,6 +479,7 @@ dependencies = [
  "dirs",
  "electuary-client",
  "electuary-protocol",
+ "electuary-xsl",
  "futures-util",
  "hex",
  "rand_core 0.6.4",
@@ -488,7 +489,20 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.26.2",
- "xsl-core",
+ "zeroize",
+]
+
+[[package]]
+name = "electuary-xsl"
+version = "0.1.2"
+dependencies = [
+ "bip39",
+ "blake3",
+ "hex",
+ "rand_chacha 0.3.1",
+ "rand_core 0.6.4",
+ "serde_json",
+ "sqisign-rs",
  "zeroize",
 ]
 
@@ -2078,20 +2092,6 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
-
-[[package]]
-name = "xsl-core"
-version = "0.1.1"
-dependencies = [
- "bip39",
- "blake3",
- "hex",
- "rand_chacha 0.3.1",
- "rand_core 0.6.4",
- "serde_json",
- "sqisign-rs",
- "zeroize",
-]
 
 [[package]]
 name = "yoke"

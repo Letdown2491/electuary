@@ -6,16 +6,16 @@ use std::collections::{BTreeSet, HashSet};
 use electuary_protocol::{
     published_bundles, BatchBody, DsProofAlert, MempoolBatch, Status, PAGE_SIZE,
 };
-use rand_core::RngCore;
-use xsl_core::filter::{
+use electuary_xsl::filter::{
     block_filter, filter_hash, filter_header, filter_matches_any, mempool_filter_key, BUNDLE_SIZE,
     GENESIS_PREV_FILTER_HEADER,
 };
-use xsl_core::keys::MasterSeed;
-use xsl_core::params::{MAX_FUTURE_BLOCK_TIME, MEDIAN_TIME_SPAN};
-use xsl_core::pow::{next_target_bits, work_from_bits, LWMA_WINDOW, TARGET_BLOCK_TIME, U256};
-use xsl_core::types::{Block, BlockHeader, Transaction};
-use xsl_core::Hash32;
+use electuary_xsl::keys::MasterSeed;
+use electuary_xsl::params::{MAX_FUTURE_BLOCK_TIME, MEDIAN_TIME_SPAN};
+use electuary_xsl::pow::{next_target_bits, work_from_bits, LWMA_WINDOW, TARGET_BLOCK_TIME, U256};
+use electuary_xsl::types::{Block, BlockHeader, Transaction};
+use electuary_xsl::Hash32;
+use rand_core::RngCore;
 
 use crate::checkpoints::{starting_checkpoint, Checkpoint};
 use crate::server::{self, Server};
@@ -74,7 +74,7 @@ pub struct SyncReport {
 /// since genesis, plus a margin. Difficulty keeps the real average close to the target, so only a
 /// made-up chain gets past this, and without the cap a server could make a wallet download fake
 /// headers until it ran out of memory.
-fn max_plausible_height(network: xsl_core::params::Network, now: u64) -> u64 {
+fn max_plausible_height(network: electuary_xsl::params::Network, now: u64) -> u64 {
     let genesis = network.genesis_block().header.timestamp;
     now.saturating_sub(genesis) / TARGET_BLOCK_TIME * 2 + 10_000
 }

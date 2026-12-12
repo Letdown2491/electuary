@@ -340,21 +340,34 @@ dependencies = [
 
 [[package]]
 name = "electuary-client"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "electuary-protocol",
+ "electuary-xsl",
  "hex",
  "rand_core",
  "serde",
  "serde_json",
- "xsl-core",
 ]
 
 [[package]]
 name = "electuary-protocol"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
- "xsl-core",
+ "electuary-xsl",
+]
+
+[[package]]
+name = "electuary-xsl"
+version = "0.1.2"
+dependencies = [
+ "bip39",
+ "blake3",
+ "hex",
+ "rand_chacha",
+ "rand_core",
+ "sqisign-rs",
+ "zeroize",
 ]
 
 [[package]]
@@ -706,13 +719,13 @@ version = "0.0.0"
 dependencies = [
  "bip39",
  "electuary-client",
+ "electuary-xsl",
  "hex",
  "rand_chacha",
  "rand_core",
  "scruple",
  "serde_json",
  "sqisign-rs",
- "xsl-core",
 ]
 
 [[package]]
@@ -1095,19 +1108,6 @@ name = "windows_x86_64_msvc"
 version = "0.52.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
-
-[[package]]
-name = "xsl-core"
-version = "0.1.1"
-dependencies = [
- "bip39",
- "blake3",
- "hex",
- "rand_chacha",
- "rand_core",
- "sqisign-rs",
- "zeroize",
-]
 
 [[package]]
 name = "zerocopy"

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 
 use clap::{Parser, Subcommand};
-use xsl_core::params::Network;
+use electuary_xsl::params::Network;
 
 /// Serve Scruple wallets from a node you run.
 ///

@@ -9,9 +9,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use xsl_core::codec::{write_varint, Reader};
-use xsl_core::params::Network;
-use xsl_core::types::BlockHeader;
+use electuary_xsl::codec::{write_varint, Reader};
+use electuary_xsl::params::Network;
+use electuary_xsl::types::BlockHeader;
 
 const MAGIC: &[u8] = b"electuary-chain-v1\n";
 
@@ -66,7 +66,7 @@ impl ChainFile {
             let record = (|| {
                 let header = BlockHeader::from_bytes(r.bytes(BlockHeader::LEN)?)?;
                 let len = r.varint_max(r.remaining() as u64)? as usize;
-                Ok::<_, xsl_core::codec::DecodeError>((header, r.bytes(len)?.to_vec()))
+                Ok::<_, electuary_xsl::codec::DecodeError>((header, r.bytes(len)?.to_vec()))
             })();
             let Ok(record) = record else { break };
             pos = data.len() - r.remaining();

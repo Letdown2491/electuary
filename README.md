@@ -19,18 +19,27 @@ Electrum-style servers keep an index of every address and answer questions about
 
 | Crate | What it is |
 | --- | --- |
-| `crates/xsl-core` | Scruple's data formats, hashing and signing, with no native dependencies, so it builds for Android, iOS and WASM. Checked byte for byte against the real `scruple` crate. |
+| `crates/electuary-xsl` | Scruple's data formats, hashing and signing. It needs no node and no RandomX, so it builds for WebAssembly, which CI checks on every change. Checked byte for byte against the real `scruple` crate. |
 | `crates/electuary-protocol` | The message formats of the Electuary protocol, shared by the server and wallets. |
 | `crates/electuary-client` | The wallet library: header sync, filter matching, block download, server comparison and transaction building. |
 | `crates/electuary-server` | The `electuary` server, which runs alongside a Scruple node. |
 | `crates/electuary-wallet` | `electuary-wallet`, the reference command-line wallet, built on `electuary-client`. |
-| `tools/scruple-compat` | Tests `xsl-core` against the `scruple` crate and generates the filter test vectors. |
+| `tools/scruple-compat` | Tests `electuary-xsl` against the `scruple` crate and generates the filter test vectors. |
+
+All five crates are on [crates.io](https://crates.io/crates/electuary-client), with API documentation on [docs.rs](https://docs.rs/electuary-client). An app that wants to use Electuary servers needs only `electuary-client`; [Build on Electuary](https://electuary.xyz/build.html) covers what the library handles and what your app does.
 
 Specifications live in `docs/`. The compact block filter format is in [`docs/filters-v1.md`](./docs/filters-v1.md), and the protocol between servers and wallets is in [`docs/protocol-v1.md`](./docs/protocol-v1.md). Both have test vectors in `docs/vectors/`, each checked by an independent Python implementation in `tools/`.
 
 ## Trying it out
 
-Prebuilt binaries for Linux and Apple silicon Macs are on the [releases page](https://github.com/Letdown2491/electuary/releases), and [electuary.xyz](https://electuary.xyz/) has copy-paste install steps. To build both programs yourself, use a recent stable Rust and a C compiler:
+Prebuilt binaries for Linux and Apple silicon Macs are on the [releases page](https://github.com/Letdown2491/electuary/releases), and [electuary.xyz](https://electuary.xyz/) has copy-paste install steps. On any other platform, install either program from crates.io with a recent stable Rust and a C compiler:
+
+```bash
+cargo install electuary-wallet
+cargo install electuary-server
+```
+
+Or build both from a checkout of this repository:
 
 ```bash
 cargo build --release -p electuary-server -p electuary-wallet

@@ -5,7 +5,7 @@ This is the second, independent implementation of filters v1. It uses only the P
 library: its own BLAKE3, its own decoder for Scruple blocks, and its own Golomb-coded sets. For
 every block it decodes the raw bytes, recomputes the Merkle root and block hash, extracts the
 filter set, builds the filter and walks the filter-header chain, and compares each value with the
-file. It shares no code with the `scruple` crate or `xsl-core`.
+file. It shares no code with the `scruple` crate or `electuary-xsl`.
 
 Usage: python3 tools/check_filter_vectors.py [path/to/filters-v1.json]
 """

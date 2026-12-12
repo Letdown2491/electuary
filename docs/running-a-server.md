@@ -26,7 +26,7 @@ Then add `--rpc-token /var/lib/scruple/rpc-token` to the command that starts the
 Download the release for your machine from the [releases page](https://github.com/Letdown2491/electuary/releases), check it, and install it. On ARM64, use `aarch64-unknown-linux-gnu` instead:
 
 ```bash
-V=v0.1.1 A=x86_64-unknown-linux-gnu
+V=v0.1.2 A=x86_64-unknown-linux-gnu
 curl -fLO https://github.com/Letdown2491/electuary/releases/download/$V/electuary-$V-$A.tar.gz &&
 curl -fLO https://github.com/Letdown2491/electuary/releases/download/$V/SHA256SUMS &&
 sha256sum --ignore-missing -c SHA256SUMS &&
@@ -34,7 +34,7 @@ tar xzf electuary-$V-$A.tar.gz &&
 sudo install -m 755 electuary-$V-$A/electuary /usr/local/bin/
 ```
 
-To build it yourself instead, run `cargo build --release -p electuary-server` and install `target/release/electuary` the same way. To use Docker, skip to [Docker Compose](#docker-compose-instead).
+To build it yourself instead, run `cargo install electuary-server`, then install it with `sudo install -m 755 ~/.cargo/bin/electuary /usr/local/bin/`. To use Docker, skip to [Docker Compose](#docker-compose-instead).
 
 ## 3. Run it with systemd
 
@@ -42,7 +42,7 @@ Create a user for the server, then install [`deploy/electuary.service`](../deplo
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin electuary
-sudo curl -L -o /etc/systemd/system/electuary.service https://raw.githubusercontent.com/Letdown2491/electuary/v0.1.1/deploy/electuary.service
+sudo curl -L -o /etc/systemd/system/electuary.service https://raw.githubusercontent.com/Letdown2491/electuary/v0.1.2/deploy/electuary.service
 ```
 
 If your node's token isn't at `/var/lib/scruple/rpc-token`, change the `LoadCredential=` line to point at it. systemd reads the token as root when the server starts and hands the server a private copy, so the `electuary` user never needs access to the node's files. Then start it:
@@ -116,7 +116,7 @@ For a quick look, `electuary status` prints the server's health and counters:
 
 ```text
 $ electuary status --metrics-listen 127.0.0.1:9750
-electuary 0.1.1, mainnet: healthy
+electuary 0.1.2, mainnet: healthy
   tip:         block 2113, node last answered 1 s ago
   up:          2 h 14 min
   mempool:     3 transactions in 2 batches

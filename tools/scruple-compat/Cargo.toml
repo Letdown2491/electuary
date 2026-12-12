@@ -1,6 +1,6 @@
 [package]
 name = "scruple-compat"
-description = "Checks xsl-core against the scruple crate and generates the filters v1 test vectors"
+description = "Checks electuary-xsl against the scruple crate and generates the filters v1 test vectors"
 version = "0.0.0"
 edition = "2021"
 license = "MIT"
@@ -20,7 +20,7 @@ scruple = { git = "https://github.com/scruple-money/scruple", tag = "v0.0.6" }
 serde_json = "1"
 # Must match the version `scruple` pins, so signatures come from the same code.
 sqisign-rs = "=0.6.1"
-xsl-core = { path = "../../crates/xsl-core" }
+electuary-xsl = { path = "../../crates/electuary-xsl" }
 
 [dev-dependencies]
 electuary-client = { path = "../../crates/electuary-client" }

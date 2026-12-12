@@ -8,10 +8,10 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use electuary_client::WalletState;
+use electuary_xsl::vault::{base64url_decode, base64url_encode};
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use xsl_core::vault::{base64url_decode, base64url_encode};
 use zeroize::Zeroizing;
 
 /// The current file format: its binary fields are base64url.
@@ -150,7 +150,7 @@ pub fn load(path: &Path, password: &str) -> Result<Contents, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xsl_core::params::Network;
+    use electuary_xsl::params::Network;
 
     fn contents() -> Contents {
         Contents {

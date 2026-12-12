@@ -3,10 +3,10 @@
 //! Every structure encodes to Scruple's canonical binary form and decodes strictly: no
 //! non-canonical varints, no truncation, no trailing bytes.
 
-use xsl_core::codec::{write_varint, DecodeError, Reader};
-use xsl_core::filter::{BUNDLE_SIZE, FILTER_TYPE_V1, FINALITY_DEPTH};
-use xsl_core::types::{BlockHeader, OutPoint};
-use xsl_core::Hash32;
+use electuary_xsl::codec::{write_varint, DecodeError, Reader};
+use electuary_xsl::filter::{BUNDLE_SIZE, FILTER_TYPE_V1, FINALITY_DEPTH};
+use electuary_xsl::types::{BlockHeader, OutPoint};
+use electuary_xsl::Hash32;
 
 /// Blocks per page.
 pub const PAGE_SIZE: u64 = 100;
@@ -547,7 +547,7 @@ impl StreamMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use xsl_core::params::Network;
+    use electuary_xsl::params::Network;
 
     fn entry() -> BlockEntry {
         BlockEntry {

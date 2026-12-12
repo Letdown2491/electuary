@@ -2,10 +2,10 @@
 //! never a panic or a huge allocation. A malicious server can send wallets anything.
 
 use electuary_protocol::*;
+use electuary_xsl::params::Network;
+use electuary_xsl::types::OutPoint;
 use rand_chacha::ChaCha20Rng;
 use rand_core::{RngCore, SeedableRng};
-use xsl_core::params::Network;
-use xsl_core::types::OutPoint;
 
 fn mutations(seed: &[u8], count: usize, rng_seed: u8) -> Vec<Vec<u8>> {
     let mut rng = ChaCha20Rng::from_seed([rng_seed; 32]);

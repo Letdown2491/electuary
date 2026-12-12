@@ -1,12 +1,12 @@
 //! Multisig vaults in the wallet: importing them from Scruple's formats and keeping them in
 //! the wallet's state.
 
+use electuary_xsl::keys::MasterSeed;
+use electuary_xsl::params::Network;
+use electuary_xsl::types::PK_LEN;
+use electuary_xsl::vault::{base64url_decode, base64url_encode, Cosigner, CosignerRole, Vault};
+use electuary_xsl::Hash32;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use xsl_core::keys::MasterSeed;
-use xsl_core::params::Network;
-use xsl_core::types::PK_LEN;
-use xsl_core::vault::{base64url_decode, base64url_encode, Cosigner, CosignerRole, Vault};
-use xsl_core::Hash32;
 
 use crate::state::WalletState;
 use crate::Error;

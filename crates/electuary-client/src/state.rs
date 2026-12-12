@@ -6,10 +6,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use electuary_xsl::params::Network;
+use electuary_xsl::types::{address_hash_v1, OutPoint, Output, Transaction, PK_LEN};
+use electuary_xsl::Hash32;
 use serde::{Deserialize, Serialize};
-use xsl_core::params::Network;
-use xsl_core::types::{address_hash_v1, OutPoint, Output, Transaction, PK_LEN};
-use xsl_core::Hash32;
 
 use crate::checkpoints::Checkpoint;
 use crate::vault::{vault_addresses, WalletVault};
@@ -43,11 +43,11 @@ pub(crate) mod hex_bytes {
 /// wallet file about a third the size of a list of hex strings. Lists of hex strings, as early
 /// versions wrote, still load.
 mod packed {
+    use electuary_xsl::codec::{read_varint, write_varint};
+    use electuary_xsl::vault::{base64url_decode, base64url_encode};
+    use electuary_xsl::Hash32;
     use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serializer};
-    use xsl_core::codec::{read_varint, write_varint};
-    use xsl_core::vault::{base64url_decode, base64url_encode};
-    use xsl_core::Hash32;
 
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -609,7 +609,7 @@ mod tests {
 
     #[test]
     fn the_chain_packs_and_old_hex_lists_still_load() {
-        let mut state = WalletState::new(xsl_core::params::Network::Devnet);
+        let mut state = WalletState::new(electuary_xsl::params::Network::Devnet);
         state.block_hashes = vec![[1; 32], [2; 32], [3; 32]];
         state.filters = vec![vec![], vec![7; 3], vec![9; 300]];
         let json = serde_json::to_value(&state).unwrap();
@@ -631,7 +631,7 @@ mod tests {
         assert_eq!(back.filters, state.filters);
 
         let mut bad = json;
-        bad["filters"] = serde_json::json!(xsl_core::vault::base64url_encode(&[5, 1, 2]));
+        bad["filters"] = serde_json::json!(electuary_xsl::vault::base64url_encode(&[5, 1, 2]));
         assert!(serde_json::from_value::<WalletState>(bad).is_err());
     }
 }

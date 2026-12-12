@@ -9,8 +9,8 @@ use electuary_protocol::{
     decode_alerts, decode_checkpoints, decode_filter_bundle, decode_filter_header,
     decode_header_bundle, decode_mempool, decode_tx_list, DsProofAlert, MempoolBatch, Page, Status,
 };
-use xsl_core::types::BlockHeader;
-use xsl_core::Hash32;
+use electuary_xsl::types::BlockHeader;
+use electuary_xsl::Hash32;
 
 use crate::Error;
 

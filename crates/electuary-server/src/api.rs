@@ -16,13 +16,13 @@ use electuary_protocol::{
     encode_alerts, encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_tx_list,
     published_bundles, BlockEntry, Page, Status, StreamMessage, Tip, MAX_SUBMISSION, PAGE_SIZE,
 };
+use electuary_xsl::check;
+use electuary_xsl::filter::{BUNDLE_SIZE, FINALITY_DEPTH};
+use electuary_xsl::types::{Block, OutPoint, Output, SpentOutput, Transaction, TxBump};
+use electuary_xsl::Hash32;
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Semaphore, SemaphorePermit};
-use xsl_core::check;
-use xsl_core::filter::{BUNDLE_SIZE, FINALITY_DEPTH};
-use xsl_core::types::{Block, OutPoint, Output, SpentOutput, Transaction, TxBump};
-use xsl_core::Hash32;
 
 use crate::index::{Index, SharedIndex, Stream};
 use crate::limits::{self, SharedLimits};
@@ -303,7 +303,7 @@ async fn filter_header(State(s): State<AppState>, Path(height): Path<u64>) -> Re
 
 async fn block(State(s): State<AppState>, Path(hash_hex): Path<String>) -> Response {
     let Some(hash) =
-        xsl_core::hash_from_hex(&hash_hex).filter(|_| hash_hex == hash_hex.to_lowercase())
+        electuary_xsl::hash_from_hex(&hash_hex).filter(|_| hash_hex == hash_hex.to_lowercase())
     else {
         return not_found();
     };
@@ -363,7 +363,7 @@ async fn dsproofs(State(s): State<AppState>) -> Response {
 }
 
 fn txid_response(txid: &serde_json::Value) -> Response {
-    match txid.as_str().and_then(xsl_core::hash_from_hex) {
+    match txid.as_str().and_then(electuary_xsl::hash_from_hex) {
         Some(t) => binary(t.to_vec(), NO_CACHE),
         None => text(StatusCode::BAD_GATEWAY, "the node returned no txid"),
     }

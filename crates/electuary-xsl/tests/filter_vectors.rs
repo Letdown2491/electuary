@@ -1,15 +1,15 @@
-//! Checks `xsl-core`'s filters against `docs/vectors/filters-v1.json`.
+//! Checks `electuary-xsl`'s filters against `docs/vectors/filters-v1.json`.
 //!
 //! The vectors were generated from real Scruple blocks and checked by an independent Python
 //! implementation (`tools/check_filter_vectors.py`). This test needs neither: it reads the
-//! committed file. Taking the filter set out of a raw block is tested once `xsl-core` decodes
+//! committed file. Taking the filter set out of a raw block is tested once `electuary-xsl` decodes
 //! blocks; until then it starts from each block's element list.
 
-use serde_json::Value;
-use xsl_core::filter::{
+use electuary_xsl::filter::{
     build_filter, decode_filter, filter_hash, filter_header, filter_matches_any,
     mempool_filter_key, Hash32, GENESIS_PREV_FILTER_HEADER, M, P,
 };
+use serde_json::Value;
 
 fn vectors() -> Value {
     let path = concat!(

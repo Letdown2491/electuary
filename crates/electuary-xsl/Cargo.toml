@@ -1,12 +1,17 @@
 [package]
-name = "xsl-core"
+name = "electuary-xsl"
 description = "Scruple data formats, hashing and signing for wallets, with no node dependencies"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-publish = false
+homepage.workspace = true
+readme = "README.md"
+keywords = ["scruple", "xsl", "cryptocurrency", "wallet", "sqisign"]
+categories = ["cryptography::cryptocurrencies", "encoding"]
+# Reads docs/vectors from the repository, which a published package doesn't contain.
+exclude = ["tests/filter_vectors.rs"]
 
 [dependencies]
 bip39 = "2.2"

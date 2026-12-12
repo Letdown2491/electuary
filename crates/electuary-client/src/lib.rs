@@ -44,7 +44,10 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The address hash of the wallet's key at `index`, which must already be derived.
-pub(crate) fn key_hash(state: &state::WalletState, index: u32) -> Result<xsl_core::Hash32, Error> {
+pub(crate) fn key_hash(
+    state: &state::WalletState,
+    index: u32,
+) -> Result<electuary_xsl::Hash32, Error> {
     state
         .keys
         .iter()

@@ -10,15 +10,15 @@ use electuary_protocol::{
     encode_mempool, BatchBody, BlockEntry, DsProofAlert, Fees, MempoolBatch, StreamMessage,
     FULL_BATCH_LIMIT,
 };
-use serde_json::json;
-use tokio::sync::broadcast;
-use xsl_core::filter::{
+use electuary_xsl::filter::{
     block_filter, build_filter, filter_hash, filter_header, mempool_filter_key,
     GENESIS_PREV_FILTER_HEADER,
 };
-use xsl_core::params::{Network, MIN_RELAY_FEE_PER_BYTE};
-use xsl_core::types::{Block, BlockHeader, Transaction};
-use xsl_core::Hash32;
+use electuary_xsl::params::{Network, MIN_RELAY_FEE_PER_BYTE};
+use electuary_xsl::types::{Block, BlockHeader, Transaction};
+use electuary_xsl::Hash32;
+use serde_json::json;
+use tokio::sync::broadcast;
 
 use crate::chainfile::{ChainFile, SavedBlock};
 use crate::rpc::Rpc;
@@ -193,7 +193,7 @@ fn send(stream: &Stream, msg: StreamMessage) {
 }
 
 fn hash_from_hex(s: &str) -> Result<Hash32, String> {
-    xsl_core::hash_from_hex(s).ok_or_else(|| format!("bad hash from node: {s:?}"))
+    electuary_xsl::hash_from_hex(s).ok_or_else(|| format!("bad hash from node: {s:?}"))
 }
 
 async fn node_hash_at(rpc: &Rpc, height: u64) -> Result<Option<Hash32>, String> {
@@ -440,9 +440,9 @@ async fn sync_mempool(
     Ok(true)
 }
 
-fn parse_outpoint(s: &str) -> Option<xsl_core::types::OutPoint> {
+fn parse_outpoint(s: &str) -> Option<electuary_xsl::types::OutPoint> {
     let mut parts = s.split(':');
-    let op = xsl_core::types::OutPoint {
+    let op = electuary_xsl::types::OutPoint {
         height: parts.next()?.parse().ok()?,
         tx_index: parts.next()?.parse().ok()?,
         out_index: parts.next()?.parse().ok()?,
