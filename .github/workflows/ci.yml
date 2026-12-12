@@ -3,8 +3,10 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["site/**", ".github/workflows/pages.yml"]
   pull_request:
     branches: [main]
+    paths-ignore: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -61,7 +63,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build xsl-core and electuary-client for wasm32
+      - name: Build the wallet crates for wasm32
         run: cargo build --locked --target wasm32-unknown-unknown -p xsl-core -p electuary-protocol -p electuary-client
 
   filter-vectors-python:

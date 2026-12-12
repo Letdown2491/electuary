@@ -1,8 +1,8 @@
-# Light wallet protocol, version 1
+# Electuary protocol, version 1
 
-Status: implemented in Electuary 0.1.0. Changes from here on stay compatible, or come as `/v2`.
+Status: implemented since Electuary 0.1.0. Changes from here on stay compatible, or come as `/v2`.
 
-This document specifies how Electuary servers and light wallets talk: the HTTPS requests for chain data, the live stream, and transaction submission. Block filters themselves are specified in [filters v1](./filters-v1.md).
+This document specifies how Electuary servers and wallets talk: the HTTPS requests for chain data, the live stream, and transaction submission. Block filters themselves are specified in [filters v1](./filters-v1.md).
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119.
 
@@ -69,9 +69,10 @@ Details:
 
 - `{i}`, `{p}`, `{height}` and `{batch_id}` are decimal.
 - A bundle that isn't published yet, a page past the tip, or an unknown block or batch gets **404**.
+- Until a server has indexed its first block, `/v1/status` gets **503**.
 - A page's `ETag` is the hash of its last block, so a cached copy goes stale on a new block or a reorg. A page whose last block is at least 100 deep never changes, and a server MAY mark it `immutable`.
 - Blocks are fetched by hash, not height, so a cached block is always the right one. A server MUST check the block it returns hashes to `block_hash`.
-- `POST /v1/tx` takes a raw transaction; `POST /v1/bump` takes a raw `TxBump`. The body MUST be at most 100,000 bytes. The server passes it to its node (`submit_tx` or `bump_tx`) and returns the txid, or **400** with the reason as `text/plain`. Servers SHOULD rate-limit submissions per connection, and SHOULD check a submission's coins and signatures before passing it on, so a node behind a public server never spends work on junk.
+- `POST /v1/tx` takes a raw transaction; `POST /v1/bump` takes a raw `TxBump`. The body MUST be at most 100,000 bytes. The server passes it to its node (`submit_tx` or `bump_tx`) and returns the txid, or **400** with the reason as `text/plain`. Servers SHOULD rate-limit submissions per client address, and SHOULD check a submission's coins and signatures before passing it on, so a node behind a public server never spends work on junk.
 - A server that's too busy to answer in reasonable time answers **503**, and one whose node isn't answering answers **502**. A server MUST NOT pass on details of how it reaches its node. With **429** and **503**, a `Retry-After` header says how many seconds to wait, and wallets SHOULD wait that long before retrying.
 - Errors are `text/plain`, for people to read. Wallets act on status codes, not on the text, and MUST NOT print the text to a terminal without removing control characters.
 

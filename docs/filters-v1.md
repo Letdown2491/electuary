@@ -1,8 +1,8 @@
 # Compact block filters, version 1
 
-Status: implemented in Electuary 0.1.0 · Filter type `0x00`
+Status: implemented since Electuary 0.1.0 · Filter type `0x00`
 
-This document specifies the block filters Electuary servers publish and light wallets match against. A filter is a small, probabilistic summary of the addresses a block pays to or spends from. A wallet tests its own addresses against each filter on the device and downloads a whole block only when one matches, so the server never learns which addresses the wallet owns.
+This document specifies the block filters Electuary servers publish and wallets match against. A filter is a small, probabilistic summary of the addresses a block pays to or spends from. A wallet tests its own addresses against each filter on the device and downloads a whole block only when one matches, so the server never learns which addresses the wallet owns.
 
 The design follows BIP158's Golomb-coded sets, with BLAKE3 in place of SipHash and an element set suited to Scruple's transactions. Wallets now depend on this format, so it can't change: anything new gets a new filter type and new domain strings, and v1 stays as written.
 
@@ -40,7 +40,7 @@ For a block `B`, the set `S` holds these 32-byte values, with duplicates removed
 
 Nothing else goes in: no address versions, txids, outpoints or amounts. The two kinds of address can't collide because their hashes use different domain strings, so the version byte adds nothing.
 
-Scruple requires one `TxAuth` entry for every distinct address a transaction spends from, so item 2 is exactly the set of addresses the block spends from. A wallet therefore sees both its incoming payments (through item 1) and its outgoing ones (through item 2), without the server needing a UTXO lookup. Coinbase outputs are included so miners and pools can use light wallets.
+Scruple requires one `TxAuth` entry for every distinct address a transaction spends from, so item 2 is exactly the set of addresses the block spends from. A wallet therefore sees both its incoming payments (through item 1) and its outgoing ones (through item 2), without the server needing a UTXO lookup. Coinbase outputs are included so miners and pools can use these wallets too.
 
 Because `S` is a set, its order doesn't matter, and an address that appears many times in a block counts once. Let `N` be the number of elements in `S`. Every valid block has a coinbase with at least one output, so `N ≥ 1` for real blocks, but the encoding below also defines `N = 0`.
 

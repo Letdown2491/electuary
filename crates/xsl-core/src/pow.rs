@@ -1,5 +1,5 @@
 //! Difficulty: compact targets, work, and Scruple's LWMA retargeting, exactly as the `scruple`
-//! crate computes them. RandomX itself isn't here; light wallets don't run it.
+//! crate computes them. RandomX itself isn't here; wallets don't run it.
 
 use crate::params::Network;
 use crate::types::BlockHeader;

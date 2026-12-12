@@ -1,6 +1,6 @@
 [package]
 name = "electuary-client"
-description = "Private light-wallet client for Scruple: header sync, filter matching and transaction building"
+description = "Private wallet client library for Scruple: header sync, filter matching and transaction building"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

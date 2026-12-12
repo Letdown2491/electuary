@@ -1,6 +1,6 @@
 [package]
 name = "xsl-core"
-description = "Scruple data formats, hashing and signing for light wallets, with no node dependencies"
+description = "Scruple data formats, hashing and signing for wallets, with no node dependencies"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

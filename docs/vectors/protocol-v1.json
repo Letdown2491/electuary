@@ -1,5 +1,5 @@
 {
-  "description": "Test vectors for Electuary light wallet protocol v1 (docs/protocol-v1.md). Each valid vector gives a structure's fields and its encoding; a decoder must turn one into the other exactly. Each invalid vector must be rejected. Hashes, headers, filters and raw transactions are hex; a header is its 85-byte encoding.",
+  "description": "Test vectors for Electuary protocol v1 (docs/protocol-v1.md). Each valid vector gives a structure's fields and its encoding; a decoder must turn one into the other exactly. Each invalid vector must be rejected. Hashes, headers, filters and raw transactions are hex; a header is its 85-byte encoding.",
   "invalid": [
     {
       "hex": "d8e64c7500b36853a63af1ce775ab29f8cd748670388ce232f5894d8590da512860f1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d0102820100",

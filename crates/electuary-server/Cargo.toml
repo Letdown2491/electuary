@@ -1,6 +1,6 @@
 [package]
 name = "electuary-server"
-description = "Private light-wallet server for Scruple: serves block filters, blocks and a shared live stream"
+description = "Wallet server for Scruple that never learns a wallet's addresses: serves block filters, blocks and a shared live stream"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

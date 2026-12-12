@@ -800,7 +800,7 @@ pub async fn sync<S: Server>(
         })?;
     if live.len() < 2 {
         report.warnings.push(
-            "only one server checked; add a second, independent server to catch a lying one".into(),
+            "only one server checked; a second, run by someone else, would let your wallet double-check its answers".into(),
         );
     }
 

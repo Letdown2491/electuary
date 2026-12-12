@@ -20,4 +20,4 @@ Bugs in Scruple itself belong with [the Scruple project](https://github.com/scru
 
 ## Supported versions
 
-Electuary is young: only the latest release gets fixes. Version 0.1.0 is the first release, for testing, and nobody outside the project has audited it yet.
+Electuary is young: only the latest release gets fixes. Releases so far are for testing, and nobody outside the project has audited the code yet.

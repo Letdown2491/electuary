@@ -1,6 +1,6 @@
 [package]
 name = "electuary-protocol"
-description = "Message formats of the Electuary light wallet protocol v1"
+description = "Message formats of the Electuary protocol v1"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -5,7 +5,7 @@
     "electuary",
     "scruple"
   ],
-  "description": "An Electuary light-wallet server: health, load, limits, node and mempool. Every figure is a total; none identifies a wallet.",
+  "description": "An Electuary server: health, load, limits, node, mempool and fees. Every figure is a total; none identifies a wallet.",
   "editable": true,
   "graphTooltip": 1,
   "refresh": "30s",

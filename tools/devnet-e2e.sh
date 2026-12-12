@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end test on a throwaway devnet: a real Scruple node, an Electuary server, and light
+# End-to-end test on a throwaway devnet: a real Scruple node, an Electuary server, and
 # wallets that mine, send, receive and restore. Balances are checked against the node's own UTXO
 # set. Needs a Rust toolchain, cmake, a C++ compiler (for RandomX), curl and jq.
 #

@@ -325,7 +325,7 @@ fn build() -> Value {
     bad("empty stream message", "stream", vec![]);
 
     json!({
-        "description": "Test vectors for Electuary light wallet protocol v1 (docs/protocol-v1.md). Each valid vector gives a structure's fields and its encoding; a decoder must turn one into the other exactly. Each invalid vector must be rejected. Hashes, headers, filters and raw transactions are hex; a header is its 85-byte encoding.",
+        "description": "Test vectors for Electuary protocol v1 (docs/protocol-v1.md). Each valid vector gives a structure's fields and its encoding; a decoder must turn one into the other exactly. Each invalid vector must be rejected. Hashes, headers, filters and raw transactions are hex; a header is its 85-byte encoding.",
         "valid": valid,
         "invalid": invalid,
     })

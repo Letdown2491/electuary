@@ -3,7 +3,7 @@
 # can read (see docs/running-a-server.md). systemd reads that file at start and hands the server
 # a private copy, so the electuary user never needs access to the node's files.
 [Unit]
-Description=Electuary light wallet server
+Description=Electuary wallet server
 After=network-online.target
 Wants=network-online.target
 

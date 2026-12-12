@@ -1,5 +1,5 @@
 //! Electuary server: follows a trusted Scruple node and serves headers, block filters, blocks and a
-//! live stream to light wallets, without learning which addresses they own.
+//! live stream to wallets, without learning which addresses they own.
 
 mod api;
 mod chainfile;
@@ -15,7 +15,7 @@ use std::sync::{Arc, RwLock};
 use clap::{Parser, Subcommand};
 use xsl_core::params::Network;
 
-/// Serve Scruple light wallets from a node you run.
+/// Serve Scruple wallets from a node you run.
 ///
 /// Every option can also be set with the environment variable shown, which suits containers.
 #[derive(Parser)]
@@ -26,14 +26,14 @@ struct Args {
     /// Network the node runs: mainnet, testnet or devnet.
     #[arg(long, env = "ELECTUARY_NETWORK", default_value = "mainnet")]
     network: String,
-    /// The node's RPC address.
+    /// The node's RPC address. A testnet node listens on 127.0.0.1:28332.
     #[arg(long, env = "ELECTUARY_RPC", default_value = "127.0.0.1:18332")]
     rpc: String,
     /// The node's RPC cookie file (`.cookie` in its data folder), or a file holding the token the
     /// node was started with (`--rpc-token`).
     #[arg(long, env = "ELECTUARY_RPC_COOKIE", conflicts_with = "rpc_token")]
     rpc_cookie: Option<PathBuf>,
-    /// A fixed RPC token instead of a cookie file.
+    /// A fixed RPC token, the token itself rather than a file; for a file, use --rpc-cookie.
     #[arg(long, env = "SCRUPLE_RPC_TOKEN", hide_env_values = true)]
     rpc_token: Option<String>,
     /// Folder for the server's chain file (default: <data dir>/electuary/server).

@@ -1,8 +1,10 @@
 # Electuary
 
-Electuary is a private light-wallet server and client library for [Scruple](https://github.com/scruple-money/scruple) (XSL). It lets wallets on phones, browsers and desktops follow the chain without running a full node, and without telling the server which addresses they own.
+Electuary is an independent, open-source wallet server for [Scruple](https://github.com/scruple-money/scruple) (XSL), with a client library and a reference command-line wallet. Any wallet, on a phone, in a browser or on a desktop, can use an Electuary server to follow the chain without running a full node, and without telling the server which addresses it owns.
 
-> **Status:** the first release, for testing. The server and a command-line wallet work end to end, and protocol v1 is settled, but nobody outside the project has audited the code. Don't trust it with more XSL than you can afford to lose.
+> **Status:** an early release, for testing. The server and a command-line wallet work end to end, and protocol v1 is settled, but nobody outside the project has audited the code. Don't trust it with more XSL than you can afford to lose.
+
+The website, [electuary.xyz](https://electuary.xyz/), has install steps, the list of public servers and a [live network status page](https://electuary.xyz/status.html).
 
 ## How it works
 
@@ -11,24 +13,24 @@ Electrum-style servers keep an index of every address and answer questions about
 - **Block filters.** For every block, the server publishes a small filter listing the addresses that block pays or spends from. Your wallet checks the filters on your device and downloads a whole block only when one matches, along with a few random blocks to hide which one it wanted.
 - **One stream for everyone.** New blocks, unconfirmed transactions, double-spend alerts and fee bumps go out on a live stream, and every connected wallet gets the same messages. There are no per-wallet subscriptions to give you away.
 - **Several servers, one honest one is enough.** Wallets compare filter checksums and chain tips across servers run by different people, so a server that lies gets caught.
-- **No proof-of-work checks on phones.** Scruple's RandomX proof of work is too heavy for phones, so light wallets rely on checkpoints, cheap header checks and agreement between servers, much like Monero's light wallets. Desktops can choose to check proof of work in full.
+- **No proof-of-work checks on phones.** Scruple's RandomX proof of work is too heavy for phones, so phone wallets rely on checkpoints, cheap header checks and agreement between servers, as Monero's do. Desktops can choose to check proof of work in full.
 
 ## Layout
 
 | Crate | What it is |
 | --- | --- |
 | `crates/xsl-core` | Scruple's data formats, hashing and signing, with no native dependencies, so it builds for Android, iOS and WASM. Checked byte for byte against the real `scruple` crate. |
-| `crates/electuary-protocol` | The message formats of the light wallet protocol, shared by the server and wallets. |
-| `crates/electuary-client` | The light-wallet library: header sync, filter matching, block download, server comparison and transaction building. |
+| `crates/electuary-protocol` | The message formats of the Electuary protocol, shared by the server and wallets. |
+| `crates/electuary-client` | The wallet library: header sync, filter matching, block download, server comparison and transaction building. |
 | `crates/electuary-server` | The `electuary` server, which runs alongside a Scruple node. |
-| `crates/electuary-wallet` | `electuary-wallet`, a command-line light wallet built on `electuary-client`. |
+| `crates/electuary-wallet` | `electuary-wallet`, the reference command-line wallet, built on `electuary-client`. |
 | `tools/scruple-compat` | Tests `xsl-core` against the `scruple` crate and generates the filter test vectors. |
 
 Specifications live in `docs/`. The compact block filter format is in [`docs/filters-v1.md`](./docs/filters-v1.md), and the protocol between servers and wallets is in [`docs/protocol-v1.md`](./docs/protocol-v1.md). Both have test vectors in `docs/vectors/`, each checked by an independent Python implementation in `tools/`.
 
 ## Trying it out
 
-Build both programs with a recent stable Rust and a C compiler:
+Prebuilt binaries for Linux and Apple silicon Macs are on the [releases page](https://github.com/Letdown2491/electuary/releases), and [electuary.xyz](https://electuary.xyz/) has copy-paste install steps. To build both programs yourself, use a recent stable Rust and a C compiler:
 
 ```bash
 cargo build --release -p electuary-server -p electuary-wallet
@@ -57,7 +59,7 @@ Multisig vaults made in Scruple's wallet can be added with `electuary-wallet vau
 
 `watch` stays connected to the server's live stream and prints your balance whenever it changes, including payments that haven't confirmed yet.
 
-The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. Give `--server` more than once to compare servers run by different people; with one server, the wallet can't tell whether it lies. Use `https://` for any server not on your own machine: the wallet warns about plain `http://`, which lets anyone on the network see which blocks it fetches.
+The wallet file is encrypted with your password and lives in your data folder (`~/.local/share/electuary/` on Linux). Set `ELECTUARY_PASSWORD` to skip the prompt in scripts. One server is enough to start. Give `--server` a second time, for a server run by someone else, and the wallet double-checks one against the other; `electuary-wallet servers --set <url> --set <url>` changes the list later. Public servers are listed at [electuary.xyz](https://electuary.xyz/). Use `https://` for any server not on your own machine: the wallet warns about plain `http://`, which lets anyone on the network see which blocks it fetches.
 
 If a payment you sent is stuck, `electuary-wallet bump <txid> --fee-rate 5` raises its fee. The payment itself stays exactly the same; the extra comes out of your change, or from your other coins when there isn't enough change.
 

@@ -10,7 +10,7 @@ groups:
           severity: critical
         annotations:
           summary: "Electuary on {{ $labels.instance }} isn't answering"
-          description: "Prometheus can't read its metrics. Check that the server is running: `systemctl status electuary` or `docker compose ps`."
+          description: "Prometheus can't read its metrics. Check that the server is running: `systemctl status electuary` or `docker compose -f deploy/compose.yml ps`."
 
       - alert: ElectuaryNotFollowingNode
         expr: electuary_node_poll_age_seconds > 60 or electuary_node_poll_age_seconds < 0
@@ -19,7 +19,7 @@ groups:
           severity: critical
         annotations:
           summary: "Electuary on {{ $labels.instance }} has lost its node"
-          description: "The node hasn't answered for over a minute, so wallets see a chain that has stopped. Check the node, and the server's log for RPC errors."
+          description: "The node hasn't answered a full poll for over a minute, or the server hasn't caught up since it started, so wallets see a chain that has stopped. Check the node, and the server's log for RPC errors."
 
       - alert: ElectuaryNoNewBlocks
         expr: changes(electuary_tip_height[1h]) == 0

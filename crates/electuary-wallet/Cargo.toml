@@ -1,6 +1,6 @@
 [package]
 name = "electuary-wallet"
-description = "Command-line Scruple light wallet built on electuary-client"
+description = "Reference command-line Scruple wallet built on electuary-client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

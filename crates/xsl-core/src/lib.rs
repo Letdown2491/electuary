@@ -1,4 +1,4 @@
-//! Scruple's consensus data formats for light wallets.
+//! Scruple's consensus data formats for wallets.
 //!
 //! This crate reimplements the parts of the `scruple` crate a wallet needs (types, the canonical
 //! codec, address and sighash hashing, the Merkle root, LWMA, HD derivation, and transaction

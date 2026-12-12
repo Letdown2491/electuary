@@ -1,4 +1,4 @@
-//! Message formats of the Electuary light wallet protocol v1 (`docs/protocol-v1.md`).
+//! Message formats of the Electuary protocol v1 (`docs/protocol-v1.md`).
 //!
 //! Every structure encodes to Scruple's canonical binary form and decodes strictly: no
 //! non-canonical varints, no truncation, no trailing bytes.

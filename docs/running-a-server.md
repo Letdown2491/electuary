@@ -1,6 +1,6 @@
 # Running a public server
 
-An Electuary server lets anyone's light wallet follow the Scruple chain, the way an Electrum server does for Bitcoin. Unlike an Electrum server, it never learns which addresses a wallet owns, so you can serve strangers without holding a record of their coins. Wallets check each server against the others, so every extra server run by someone new makes the whole network harder to fool.
+An Electuary server lets any wallet follow the Scruple chain, the way an Electrum server does for Bitcoin. Unlike an Electrum server, it never learns which addresses a wallet owns, so you can serve strangers without holding a record of their coins. Wallets check each server against the others, so every extra server run by someone new makes the whole network harder to fool.
 
 This guide sets up a server on a Linux machine with a domain name, using Caddy for HTTPS. Ready-made files for each step are in [`deploy/`](../deploy/).
 
@@ -42,7 +42,7 @@ Create a user for the server, then install [`deploy/electuary.service`](../deplo
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin electuary
-sudo curl -L -o /etc/systemd/system/electuary.service https://raw.githubusercontent.com/Letdown2491/electuary/$V/deploy/electuary.service
+sudo curl -L -o /etc/systemd/system/electuary.service https://raw.githubusercontent.com/Letdown2491/electuary/v0.1.1/deploy/electuary.service
 ```
 
 If your node's token isn't at `/var/lib/scruple/rpc-token`, change the `LoadCredential=` line to point at it. systemd reads the token as root when the server starts and hands the server a private copy, so the `electuary` user never needs access to the node's files. Then start it:
@@ -110,7 +110,7 @@ The server logs only startup, new tips, reorgs and errors. It never logs address
 
 ## Monitoring
 
-- **`/health`** answers `200` with a small JSON summary while the server is following its node, and `503` when it isn't, for uptime checks and container health checks.
+- **`/health`** answers `200` with a small JSON summary while the server is following its node, and `503` when it isn't, for uptime checks and container health checks. It's public, the status page at [electuary.xyz](https://electuary.xyz/status.html) reads it, and the metrics address serves it too.
 - **`/metrics`** serves Prometheus metrics: the tip height, mempool size, fee estimates, open streams and the stream limit, requests served and refused, node errors and the start time. It's off unless you pass `--metrics-listen 127.0.0.1:9750`, as the systemd unit and Compose file do, and it runs on its own address so it can't reach the internet through Caddy by accident. Every metric is a total; none says anything about a particular wallet.
 
 For a quick look, `electuary status` prints the server's health and counters:
@@ -125,9 +125,11 @@ electuary 0.1.1, mainnet: healthy
   streams:     12 open of 2,000 allowed
   requests:    48,210 served (chain data 47,902, blocks 301, submissions 7), 0 refused for limits
   node errors: 0
+
+Request and error counts are totals since the server started.
 ```
 
-It reads the same `--listen` and `--metrics-listen` options and environment variables as the server, so in a container `docker compose exec electuary electuary status` needs nothing more. Without the metrics address it shows only the health line. It exits with `1` when the server isn't healthy or can't be reached, so scripts and cron jobs can use it too.
+It reads the same `--listen` and `--metrics-listen` options and environment variables as the server, so in a container `docker compose -f deploy/compose.yml exec electuary electuary status` needs nothing more. Without the metrics address it shows only health and the tip. On a systemd host your shell doesn't have the unit's environment, so pass `--metrics-listen 127.0.0.1:9750` as above. It exits with `1` when the server isn't healthy or can't be reached, so scripts and cron jobs can use it too.
 
 For graphs and alerts, [`deploy/monitoring/`](../deploy/monitoring/) has a Prometheus scrape config, alert rules and a Grafana dashboard:
 
@@ -159,4 +161,4 @@ A wallet that goes over its own limit gets `429 Too Many Requests` with a `Retry
 
 - Run your own node, and don't point the server at anyone else's.
 - Keep the server up to date. Wallets compare servers, so a server with old bugs mostly hurts its own reputation, but it also wastes wallets' time.
-- Tell people the URL. Wallets need servers from several independent operators to catch one that lies, and a server nobody knows about doesn't help with that.
+- Get listed. Wallets double-check servers against others run by different people, and a server nobody knows about doesn't help with that. Once yours is up, open a pull request adding it to [`site/servers.json`](../site/servers.json) as `{ "url": "https://electuary.example.com", "operator": "your name or handle" }`. The URL must use `https://`. It then appears on [electuary.xyz](https://electuary.xyz/) and the [network status page](https://electuary.xyz/status.html), which compares it with the others.

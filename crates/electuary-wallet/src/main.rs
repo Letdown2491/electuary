@@ -1,4 +1,5 @@
-//! `electuary-wallet`: a command-line Scruple light wallet that syncs through Electuary servers.
+//! `electuary-wallet`: the reference command-line Scruple wallet, which syncs through Electuary
+//! servers.
 
 mod http;
 mod store;
@@ -38,7 +39,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::http::HttpServer;
 use crate::store::Contents;
 
-/// A private Scruple light wallet. It never tells servers which addresses it owns.
+/// The reference Electuary wallet for Scruple. It never tells servers which addresses it owns.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -56,13 +57,15 @@ struct Cli {
 enum Command {
     /// Make a new wallet with a fresh 24-word recovery phrase.
     Create {
-        /// Electuary server URL. Give two or more run by different people.
+        /// Electuary server URL. Give it twice, for servers run by different people, so the wallet
+        /// can double-check their answers.
         #[arg(long = "server", required = true)]
         servers: Vec<String>,
     },
     /// Restore a wallet from its recovery phrase (the same 24 words as the Scruple wallet).
     Restore {
-        /// Electuary server URL. Give two or more run by different people.
+        /// Electuary server URL. Give it twice, for servers run by different people, so the wallet
+        /// can double-check their answers.
         #[arg(long = "server", required = true)]
         servers: Vec<String>,
         /// The wallet's birthday, if you noted it: the first block that can hold its coins.
@@ -131,7 +134,7 @@ enum Command {
     ForgetPending,
     /// Stay connected and report payments as they arrive, confirmed or not. Stop with Ctrl-C.
     Watch,
-    /// Multisig vaults shared with other cosigners, made in this or Scruple's wallet.
+    /// Multisig vaults made in Scruple's wallet and shared with other cosigners.
     Vault {
         #[command(subcommand)]
         command: VaultCommand,
