@@ -1,5 +1,5 @@
 /* Hallmark · shape: Index-First · genre: modern-minimal · theme: Wayfind (deal 1/3, seed electuary-private-light-wallet-server-7e5c·a08d0cd1·2026-12-11·r0) · job: try · draw: 008aae
- * hero: Banner, the headline over the product's argument · nav: slab · footer: statement · imagery: the product built (two server logs streaming side by side), one photograph · signature: the same wallet syncing against a typical server and an Electuary server, each saying what it learns · wayfind: platform, dark, in Scruple's ink, paper, rust and gold (by request)
+ * hero: Banner, the headline over the product's argument · nav: slab · footer: statement · imagery: the product built (two server logs streaming side by side, a filter scan, a rack and a terminal session drawn from the real setup and output), no photographs · signature: the same wallet syncing against a typical server and an Electuary server, each saying what it learns · wayfind: platform, dark, in Scruple's ink, paper, rust and gold (by request)
  * axes: dark/mono+serif/warm · posture: committed · contrast: pass · fold: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H5 E4 S5 R4 V4 · weakest: E, a streaming hero must stop and stay readable; it runs for a few seconds, once, and is static under reduced motion or without script */
 /* Hallmark · waive 64 · headings, labels, data and commands are Chivo Mono · mono is Wayfind's material; reading text is Newsreader, after scruple.money */
@@ -59,7 +59,7 @@ a:hover { color: var(--color-accent-text); }
 .menu nav a { padding-block: var(--space-sm); border-bottom: var(--rule-hair) solid var(--color-rule); }
 .menu nav a:last-child { border-bottom: 0; }
 
-/* Hero: the claim over the cameras, then the argument at full width */
+/* Hero: the claim over the filter scan, then the argument at full width */
 .hero { position: relative; isolation: isolate; }
 .hero__inner { position: relative; z-index: 3; display: grid; gap: var(--space-xl); align-content: end; min-height: min(calc(100svh - 77px), 960px); padding-block: var(--space-3xl) var(--space-xl); }
 .hero__photo { position: absolute; inset: 0 0 auto 28%; height: min(78%, 760px); margin: 0; z-index: 0; }
@@ -86,7 +86,6 @@ a:hover { color: var(--color-accent-text); }
 .log li.is-new { animation: line-in var(--dur-short) var(--ease-out); }
 @keyframes line-in { from { opacity: 0.25; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .log li.is-new { animation: none; } }
-.logs__note { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); }
 
 /* Sections */
 .section { padding-block: var(--section-gap-s); }
@@ -149,9 +148,9 @@ a:hover { color: var(--color-accent-text); }
 /* Run a server */
 .run { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: var(--space-2xl); align-items: center; }
 .run__text { display: grid; gap: var(--space-lg); justify-items: start; }
-.run__text > p { color: var(--color-ink-2); max-width: 48ch; }
+.run__text > p { color: var(--color-ink-2); max-width: 64ch; }
 .run__text h2 { margin-bottom: 0; }
-.needs { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; border-top: var(--rule-hair) solid var(--color-rule); }
+.needs { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; border-top: var(--rule-hair) solid var(--color-rule); }
 .needs div { padding: var(--space-md) var(--space-md) var(--space-md) 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
 .needs__wide { grid-column: 1 / -1; }
 .needs dt { font-size: var(--text-sm); color: var(--color-muted); }
@@ -272,3 +271,51 @@ a:hover { color: var(--color-accent-text); }
   .picker__row .picker__fig, .picker__row .picker__state { grid-column: 2; }
   .tip-plate { padding: var(--space-lg); }
 }
+
+/* The hero's filter scan: every block's filter checked on the device, matches and decoys fetched
+   alike, and only the device knowing which were matches (the gold dots). */
+.hero__scan > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scan .f { fill: none; stroke: var(--color-rule); stroke-width: 2; }
+.scan .f.is-checked { stroke: var(--color-accent-2); }
+.scan .f.is-fetched { fill: var(--color-ink-2); stroke: var(--color-ink-2); }
+.scan .dot { fill: var(--color-accent-2); }
+.scan .dot.is-off { opacity: 0; }
+.scan .cursor { fill: var(--color-accent-2); }
+
+/* The rack beside Run a server: the guide's setup, with status lights. */
+.rack-figure { position: relative; overflow: hidden; background: var(--color-paper-2); }
+.rack { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rack__frame { fill: var(--color-paper); stroke: var(--color-ink-2); stroke-width: 3; }
+.rack__rail { fill: var(--color-paper-3); stroke: var(--color-rule); stroke-width: 1.5; }
+.rack__hole, .rack__vent { fill: var(--color-paper); }
+.rack__unit { fill: var(--color-paper-3); stroke: var(--color-rule); stroke-width: 1.5; }
+.rack__unit--lit { stroke: var(--color-accent-2); stroke-width: 2; }
+.rack__bay { fill: var(--color-paper-2); stroke: var(--color-rule); stroke-width: 1.5; }
+.rack__label { font-family: var(--font-mono); font-size: 14px; font-weight: 800; fill: var(--color-ink-2); }
+.rack__label--lit { fill: var(--color-accent-2); }
+.rack__port { font-family: var(--font-mono); font-size: 12px; fill: var(--color-muted); }
+.rack__port--end { text-anchor: end; }
+.led { fill: var(--color-ok); }
+.led--block { fill: var(--color-accent-2); }
+.led--a { animation: led-blink 2.6s steps(1, end) infinite; }
+.led--a2 { animation: led-blink 3.4s steps(1, end) 0.8s infinite; }
+.led--b { animation: led-blink 1.8s steps(1, end) 0.3s infinite; }
+.led--c, .led--d0 { animation: led-flicker 1.3s steps(1, end) infinite; }
+.led--c2, .led--d1 { animation: led-flicker 1.7s steps(1, end) 0.5s infinite; }
+.led--d2 { animation: led-flicker 2.1s steps(1, end) 0.2s infinite; }
+.led--block { animation: led-block 7s steps(1, end) infinite; }
+@keyframes led-blink { 0% { opacity: 1; } 50% { opacity: 0.2; } }
+@keyframes led-flicker { 0% { opacity: 1; } 12% { opacity: 0.2; } 24% { opacity: 1; } 55% { opacity: 0.2; } 62% { opacity: 1; } 84% { opacity: 0.2; } 90% { opacity: 1; } }
+@keyframes led-block { 0% { opacity: 0.15; } 88% { opacity: 1; } 96% { opacity: 0.15; } }
+
+/* An example session in Try it, typed out once when it scrolls into view. */
+.term { margin: 0; border: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-3); min-width: 0; }
+.term__bar { padding: var(--space-xs) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); }
+.term__body { margin: 0; padding: var(--space-md); font-size: var(--text-xs); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.term__body code { font-size: inherit; }
+.term__cmd { color: var(--color-ink); font-weight: 800; }
+.term__cmd::before { content: "$ "; color: var(--color-accent-2); }
+.term__out { color: var(--color-ink-2); }
+.term__caret { display: inline-block; width: 0.6em; height: 1.1em; vertical-align: text-bottom; background: var(--color-accent-2); animation: caret 1s steps(1, end) infinite; }
+@keyframes caret { 0% { opacity: 1; } 50% { opacity: 0; } }
+@media (max-width: 40rem) { .needs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
