@@ -228,7 +228,7 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
   }
 
-  // Shared with site.js, which lists the same servers in the home page's picker.
-  window.ElectuaryStatus = { loadServers, label, who, parseStatus };
+  // Shared with site.js, which lists the same servers in the home page's picker, and blocks.js.
+  window.ElectuaryStatus = { loadServers, label, who, parseStatus, varint, take, get, base, fmt, el, MAINNET_GENESIS };
   document.querySelectorAll('[data-board]').forEach(run);
 })();

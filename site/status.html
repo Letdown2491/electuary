@@ -2,7 +2,7 @@
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: wss:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Network status: Electuary</title>
 <meta name="description" content="Live status of every public Electuary server, checked against each other from your browser.">
@@ -97,12 +97,34 @@
     </div>
   </section>
 
-  <section class="container section" aria-labelledby="guide-head">
+  <section class="container section" aria-labelledby="blocks-head" data-latest hidden>
+    <div class="board-head">
+      <h2 id="blocks-head">Latest blocks</h2>
+      <p data-latest-state></p>
+    </div>
+    <p class="section-intro latest-intro">Streamed from an Electuary server straight to this page, the way a wallet follows the chain.</p>
+    <table class="board blocks">
+      <caption class="visually-hidden">The five most recent Scruple blocks, newest first</caption>
+      <thead><tr><th scope="col">Block</th><th scope="col">Hash</th><th scope="col" class="num">Found</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="board-foot">
+      <div class="latest-now">
+        <p class="verdict" data-latest-mempool hidden></p>
+        <p class="verdict" data-latest-fees></p>
+      </div>
+      <p class="board-foot__fees" data-latest-source></p>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="guide-head">
+    <div class="container">
     <h2 id="guide-head">If something looks wrong</h2>
     <div class="guide">
       <div><h3>A server is unreachable</h3><p>Your wallet carries on with the others. To change its list, give each address its own <code>--set</code>, as in <code>electuary-wallet servers --set https://first.example --set https://second.example</code>.</p></div>
       <div><h3>Servers disagree</h3><p>Your wallet finds the block where they differ, checks it itself and stops using the one that’s wrong.</p></div>
       <div><h3>Your server isn’t listed</h3><p>Open a pull request adding it to <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json">servers.json</a>. The <a href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">server guide</a> covers setting one up.</p></div>
+    </div>
     </div>
   </section>
 </main>
@@ -124,6 +146,7 @@
   </div>
 </footer>
 <script src="status.js" defer></script>
+<script src="blocks.js" defer></script>
 <script src="site.js" defer></script>
 </body>
 </html>
