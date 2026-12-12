@@ -822,6 +822,64 @@ pub fn finish(state: &WalletState, p: &PartialTx) -> Result<Transaction, Error> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand_core::SeedableRng;
+
+    #[test]
+    fn only_the_reviewed_vault_is_signed() {
+        use electuary_xsl::partial::{MultisigDescriptor, PartialInput};
+        use electuary_xsl::types::{Output, SpentOutput};
+        use electuary_xsl::vault::{Cosigner, CosignerRole};
+
+        let me = MasterSeed::from_bytes([1; 64]);
+        let other = MasterSeed::from_bytes([2; 64]);
+        let mut state = WalletState::new(Network::Devnet);
+        for account in [1, 2] {
+            let cosigners = [&me, &other]
+                .iter()
+                .map(|seed| Cosigner {
+                    role: CosignerRole::Desktop,
+                    label: "x".into(),
+                    pool: seed.vault_pool(account, 2, &|_| {}),
+                    reserve: Vec::new(),
+                })
+                .collect();
+            let vault = Vault::new(format!("v{account}"), 2, account, cosigners).unwrap();
+            crate::vault::add_vault(&mut state, vault, &me).unwrap();
+        }
+        // Two coins from the first vault, and one from the second slipped in with them.
+        let spends = [(0, 0), (0, 1), (1, 0)];
+        let hash = |(v, i): (usize, u32)| state.vaults[v].vault.addr_hash_at(i);
+        let output = |addr_hash, amount| Output {
+            addr_version: ADDR_VERSION_V2,
+            addr_hash,
+            amount,
+        };
+        let inputs = (1u64..)
+            .zip(spends)
+            .map(|(height, at)| PartialInput {
+                outpoint: OutPoint {
+                    height,
+                    tx_index: 1,
+                    out_index: 0,
+                },
+                spent: SpentOutput {
+                    txid: [height as u8; 32],
+                    output: output(hash(at), 1_000_000),
+                },
+                coinbase: false,
+            })
+            .collect();
+        let descriptors = spends
+            .iter()
+            .map(|&(v, i)| MultisigDescriptor::new(2, state.vaults[v].vault.pubkeys_at(i)).unwrap())
+            .collect();
+        let outputs = vec![output([9; 32], 2_900_000)];
+        let mut p = PartialTx::new(inputs, outputs, descriptors).unwrap();
+
+        let mut rng = rand_chacha::ChaCha20Rng::from_seed([3; 32]);
+        assert_eq!(sign(&state, &me, &mut p, &mut rng).unwrap(), 2);
+        assert!(p.signatures.iter().all(|s| s.addr_hash != hash((1, 0))));
+    }
 
     #[test]
     fn payment_files_refuse_junk_without_panicking() {

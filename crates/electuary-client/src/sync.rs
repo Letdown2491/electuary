@@ -666,16 +666,21 @@ fn involves(tx: &Transaction, ours: &HashSet<Hash32>) -> bool {
         || tx.auth.iter().any(|a| ours.contains(&a.addr_hash()))
 }
 
-/// Keep the transactions in `block` that pay or spend from the wallet. Returns how many were new.
-fn take_wallet_txs(state: &mut WalletState, height: u64, block: &Block) -> usize {
-    let ours = state.all_owned();
+/// Keep the transactions in `block` that pay or spend from `ours`, every address the wallet
+/// owns. Returns how many were new.
+fn take_wallet_txs(
+    state: &mut WalletState,
+    ours: &HashSet<Hash32>,
+    height: u64,
+    block: &Block,
+) -> usize {
     let mut added = 0;
     for (i, tx) in block.transactions.iter().enumerate() {
         let known = state
             .txs
             .iter()
             .any(|t| t.height == height && t.tx_index == i as u32);
-        if involves(tx, &ours) && !known {
+        if involves(tx, ours) && !known {
             state.txs.push(WalletTx {
                 height,
                 tx_index: i as u32,
@@ -876,6 +881,8 @@ pub async fn sync<S: Server>(
         for i in (1..fetches.len()).rev() {
             fetches.swap(i, rng.next_u32() as usize % (i + 1));
         }
+        // Built once a pass: keys are only derived above, and a vault can have 20,000 addresses.
+        let ours = state.all_owned();
         for (n, (height, real)) in fetches.iter().enumerate() {
             progress(Progress::Blocks {
                 done: n,
@@ -884,7 +891,7 @@ pub async fn sync<S: Server>(
             let block = fetch_block(state, &live, *height, rng).await?;
             if *real {
                 report.matched_blocks += 1;
-                report.new_txs += take_wallet_txs(state, *height, &block);
+                report.new_txs += take_wallet_txs(state, &ours, *height, &block);
             } else {
                 report.decoy_blocks += 1;
             }
