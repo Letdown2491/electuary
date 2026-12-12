@@ -136,19 +136,23 @@
     const tr = el('tr');
     const name = el('td', 'board__server');
     name.append(el('span', 'board__host', label(r.server)));
-    // One line under the host: who runs it, plus a button that copies their npub.
+    // Narrow screens hide the operator column, so a copy sits under the host for them alone.
     if (who(r.server)) {
-      const op = el('span', 'board__operator', who(r.server));
-      if (r.server.npub && navigator.clipboard) {
-        const btn = el('button', 'board__npub', 'Copy npub');
-        btn.type = 'button';
-        btn.dataset.copy = r.server.npub;
-        btn.setAttribute('aria-label', 'Copy ' + who(r.server) + '’s Nostr key');
-        op.append(' ', btn);
-      }
-      name.append(op);
+      const stacked = el('span', 'board__operator board__operator--stacked', who(r.server));
+      stacked.setAttribute('aria-hidden', 'true');
+      name.append(stacked);
     }
     tr.append(name);
+    // Who runs it, plus a button that copies their npub.
+    const op = el('td', 'board__operator-cell', who(r.server));
+    if (who(r.server) && r.server.npub && navigator.clipboard) {
+      const btn = el('button', 'board__npub', 'Copy npub');
+      btn.type = 'button';
+      btn.dataset.copy = r.server.npub;
+      btn.setAttribute('aria-label', 'Copy ' + who(r.server) + '’s Nostr key');
+      op.append(' ', btn);
+    }
+    tr.append(op);
     tr.append(el('td', 'board__state is-' + r.state.replace(' ', '-'), stateText[r.state] || r.state));
     tr.append(el('td', 'num board__fig', r.height != null ? fmt(r.height) : ''));
     tr.append(el('td', 'num board__hash', r.blockHash ? r.blockHash.slice(0, 12) : ''));
