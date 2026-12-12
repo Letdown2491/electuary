@@ -27,10 +27,10 @@ Download the release for your machine from the [releases page](https://github.co
 
 ```bash
 V=v0.1.1 A=x86_64-unknown-linux-gnu
-curl -LO https://github.com/Letdown2491/electuary/releases/download/$V/electuary-$V-$A.tar.gz
-curl -LO https://github.com/Letdown2491/electuary/releases/download/$V/SHA256SUMS
-sha256sum --ignore-missing -c SHA256SUMS
-tar xzf electuary-$V-$A.tar.gz
+curl -fLO https://github.com/Letdown2491/electuary/releases/download/$V/electuary-$V-$A.tar.gz &&
+curl -fLO https://github.com/Letdown2491/electuary/releases/download/$V/SHA256SUMS &&
+sha256sum --ignore-missing -c SHA256SUMS &&
+tar xzf electuary-$V-$A.tar.gz &&
 sudo install -m 755 electuary-$V-$A/electuary /usr/local/bin/
 ```
 
@@ -50,10 +50,9 @@ If your node's token isn't at `/var/lib/scruple/rpc-token`, change the `LoadCred
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now electuary
-electuary status
 ```
 
-The first start reads the whole chain from the node, which takes a few minutes; until then, `electuary status` says it's starting. If it stays that way, `journalctl -u electuary` shows why, such as a wrong token. The server saves its chain in `/var/lib/electuary`, so restarts only fetch what's new. It runs sandboxed: it can reach only the network and that folder.
+Give it a few seconds to start listening, then check it with `electuary status`. The first start reads the whole chain from the node, which takes a few minutes; until then, `electuary status` says it's starting. If it stays that way, `journalctl -u electuary` shows why, such as a wrong token. The server saves its chain in `/var/lib/electuary`, so restarts only fetch what's new. It runs sandboxed: it can reach only the network and that folder.
 
 The unit sets the server's options with environment variables, which `electuary --help` lists. Two of them matter here:
 
