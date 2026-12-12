@@ -87,9 +87,11 @@
         <thead><tr><th scope="col">Server</th><th scope="col">Operator</th><th scope="col">State</th><th scope="col" class="num">Block</th><th scope="col" class="num">Block hash</th><th scope="col" class="num">Fees</th><th scope="col" class="num">Version</th><th scope="col" class="num">Answered in</th></tr></thead>
         <tbody><tr data-empty hidden><td colspan="8">No public servers are listed yet. The first is being set up; if you run one, <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json">add it to the list</a>.</td></tr></tbody>
       </table>
-      <p class="board-note" data-fees-note>Fees are in grains per byte: minimum / normal / priority.</p>
       <noscript><p class="board-note">The live table needs JavaScript. The addresses are in <a href="servers.json">servers.json</a>.</p></noscript>
-      <p class="verdict" data-verdict aria-live="polite" hidden></p>
+      <div class="board-foot">
+        <p class="verdict" data-verdict aria-live="polite" hidden></p>
+        <p class="board-foot__fees" data-fees-note>Fees are in grains per byte: minimum / normal / priority.</p>
+      </div>
     </div>
   </section>
 

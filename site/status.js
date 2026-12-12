@@ -129,6 +129,20 @@
       }));
   }
 
+  // Two overlapping sheets, drawn in the text colour.
+  function copyIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const [x, y] of [[5, 5], [2, 2]]) {
+      const r = document.createElementNS(ns, 'rect');
+      for (const [k, v] of Object.entries({ x, y, width: 9, height: 9, rx: 1 })) r.setAttribute(k, v);
+      svg.append(r);
+    }
+    return svg;
+  }
+
   // Who runs it: the NIP-05 address if listed (`_@domain` shown as the domain), else the name.
   const who = (s) => (s.nip05 ? s.nip05.replace(/^_@/, '') : s.operator);
 
@@ -146,8 +160,11 @@
     // Who runs it, plus a button that copies their npub.
     const op = el('td', 'board__operator-cell', who(r.server));
     if (who(r.server) && r.server.npub && navigator.clipboard) {
-      const btn = el('button', 'board__npub', 'Copy npub');
+      const btn = el('button', 'board__npub');
       btn.type = 'button';
+      btn.title = 'Copy npub';
+      btn.dataset.icon = '';
+      btn.append(copyIcon());
       btn.dataset.copy = r.server.npub;
       btn.setAttribute('aria-label', 'Copy ' + who(r.server) + '’s Nostr key');
       op.append(' ', btn);

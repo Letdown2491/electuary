@@ -203,7 +203,8 @@ a:hover { color: var(--color-accent-text); }
 .board__operator { display: block; color: var(--color-muted); }
 .board__operator--stacked { display: none; }
 .board__operator-cell { color: var(--color-ink-2); }
-.board__npub { margin: -12px 0 -12px var(--space-xs); padding: 12px 0; min-height: 24px; border: 0; background: none; font: inherit; font-size: var(--text-sm); color: var(--color-muted); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
+.board__npub { display: inline-grid; place-items: center; width: 32px; height: 32px; margin: -8px 0 -8px var(--space-xs); padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-sm); color: var(--color-muted); vertical-align: middle; cursor: pointer; }
+.board__npub svg { width: 16px; height: 16px; fill: var(--color-paper-2); stroke: currentColor; stroke-width: 1.25; }
 .board__npub:hover { color: var(--color-ink-2); }
 .board__npub:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
 .board__fig { font-weight: 800; font-size: var(--text-xl); color: var(--color-accent-2); }
@@ -212,7 +213,9 @@ a:hover { color: var(--color-accent-text); }
 .board__state.is-behind, .board__state.is-unreachable, .board__state.is-wrong-network { color: var(--color-warn); }
 .board [data-empty] td { color: var(--color-muted); padding-block: var(--space-xl); }
 .board[aria-busy="true"] tbody { opacity: 0.7; }
-.verdict { margin-top: var(--space-lg); font-family: var(--font-mono); font-weight: 500; font-size: var(--text-sm); }
+.board-foot { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-sm) var(--space-xl); margin-top: var(--space-lg); }
+.board-foot__fees { margin-left: auto; color: var(--color-muted); font-size: var(--text-sm); }
+.verdict { font-family: var(--font-mono); font-weight: 500; font-size: var(--text-sm); }
 .verdict[data-kind="disagree"] { color: var(--color-warn); }
 .board-note { margin-top: var(--space-md); color: var(--color-muted); }
 .guide { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap-columns); }

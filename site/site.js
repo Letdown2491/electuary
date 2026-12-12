@@ -27,15 +27,16 @@
       const btn = e.target.closest('[data-copy]');
       if (!btn) return;
       const text = btn.dataset.copy || btn.parentElement.querySelector('code').textContent;
-      const label = btn.dataset.label || (btn.dataset.label = btn.textContent);
+      // Icon buttons show a tick; text buttons say so. Either way the original comes back.
+      const label = btn.dataset.label || (btn.dataset.label = btn.innerHTML);
       try {
         await navigator.clipboard.writeText(text);
-        btn.textContent = 'Copied ✓';
+        btn.textContent = 'icon' in btn.dataset ? '✓' : 'Copied ✓';
         announce('Copied to the clipboard');
       } catch {
         btn.textContent = 'Select and copy';
       }
-      setTimeout(() => { btn.textContent = label; }, 2000);
+      setTimeout(() => { btn.innerHTML = label; }, 2000);
     });
   }
 
