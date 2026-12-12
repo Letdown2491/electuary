@@ -218,9 +218,21 @@ a:hover { color: var(--color-accent-text); }
 .verdict { font-family: var(--font-mono); font-weight: 500; font-size: var(--text-sm); }
 .verdict[data-kind="disagree"] { color: var(--color-warn); }
 .board-note { margin-top: var(--space-md); color: var(--color-muted); }
+.trait { margin: 0; display: grid; gap: var(--space-sm); min-width: 0; }
+.trait pre { margin: 0; padding: var(--space-lg); border: var(--rule-hair) solid var(--color-rule); background: var(--color-paper-3); font-size: var(--text-sm); line-height: 1.6; overflow-x: auto; }
+.trait figcaption { color: var(--color-muted); font-size: var(--text-sm); }
+.build-hero__actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-xl); }
+.trait figcaption a { color: inherit; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows > li { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--space-sm) var(--gap-columns); padding-block: var(--space-lg); border-top: var(--rule-hair) solid var(--color-rule); }
+.rows > li:last-child { border-bottom: var(--rule-hair) solid var(--color-rule); }
+.rows p { color: var(--color-ink-2); max-width: 64ch; }
+.rows__body { display: grid; gap: var(--space-md); min-width: 0; }
+.build-help { margin-top: var(--space-xl); color: var(--color-ink-2); }
 .guide { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap-columns); }
 .guide > div { display: grid; gap: var(--space-sm); align-content: start; padding-top: var(--space-lg); border-top: var(--rule-hair) solid var(--color-rule); }
 .guide p { color: var(--color-ink-2); }
+.guide--four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 @media (max-width: 64rem) {
   .slab__nav { display: none; }
@@ -239,6 +251,7 @@ a:hover { color: var(--color-accent-text); }
   [data-fees-note] { display: none; }
 }
 @media (max-width: 48rem) {
+  .rows > li { grid-template-columns: minmax(0, 1fr); }
   .logs { grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
 }
 @media (max-width: 40rem) {

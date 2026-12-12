@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build on Electuary</title>
+<meta name="description" content="Wallets, shop checkouts, alerts and dashboards can use Scruple through Electuary, with no node to run: a Rust client library and an open protocol.">
+<meta name="referrer" content="no-referrer">
+<link rel="canonical" href="https://electuary.xyz/build.html">
+<meta name="theme-color" content="#13110c">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Electuary">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Build on Electuary">
+<meta property="og:description" content="Wallets, shop checkouts, alerts and dashboards can use Scruple through Electuary, with no node to run: a Rust client library and an open protocol.">
+<meta property="og:url" content="https://electuary.xyz/build.html">
+<meta property="og:image" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:secure_url" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Build on Electuary">
+<meta name="twitter:description" content="Wallets, shop checkouts, alerts and dashboards can use Scruple through Electuary, with no node to run: a Rust client library and an open protocol.">
+<meta name="twitter:image" content="https://electuary.xyz/img/share.jpg">
+<meta name="twitter:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/chivo-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="slab">
+  <div class="container slab__row">
+    <a class="wordmark" href="./" aria-label="Electuary home">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" fill="none" stroke="currentColor" stroke-width="3"/><path fill="currentColor" d="M8 8h16v3.5H8zM8 14.25h9v3.5H8zM8 20.5h16V24H8z"/><path class="mark__hit" d="M19.75 14.25h4.25v3.5h-4.25z"/></svg>
+      <span>electuary</span>
+    </a>
+    <nav class="slab__nav" aria-label="Main">
+      <a href="./#how">How it works</a>
+      <a href="./#run">Run a server</a>
+      <a href="build.html" aria-current="page">Build on it</a>
+      <a href="./#faq">Questions</a>
+      <a href="status.html">Status</a>
+      <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+    </nav>
+    <a class="btn btn--primary slab__cta" href="./#use">Try it</a>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Main, small screens">
+        <a href="./#how">How it works</a>
+        <a href="./#use">Try it</a>
+        <a href="./#run">Run a server</a>
+        <a href="build.html" aria-current="page">Build on it</a>
+        <a href="./#faq">Questions</a>
+        <a href="status.html">Network status</a>
+        <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+      </nav>
+    </details>
+  </div>
+</header>
+
+<main id="main">
+  <section class="container status-hero build-hero">
+    <div>
+      <h1>Build on Electuary</h1>
+      <p class="lead">Wallets, checkouts, alerts and dashboards can all reach Scruple through Electuary, with no node to run.</p>
+      <p class="build-hero__actions">
+        <a class="btn btn--primary" href="https://github.com/Letdown2491/electuary/tree/main/crates/electuary-client">Client library</a>
+        <a class="btn" href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol spec</a>
+      </p>
+    </div>
+    <figure class="trait">
+      <pre><code>pub trait Server {
+    fn label(&amp;self) -&gt; String;
+    async fn get(&amp;self, path: &amp;str)
+        -&gt; Result&lt;Vec&lt;u8&gt;, Error&gt;;
+    async fn post(
+        &amp;self,
+        path: &amp;str,
+        body: &amp;[u8],
+    ) -&gt; Result&lt;Vec&lt;u8&gt;, Error&gt;;
+}</code></pre>
+      <figcaption>The networking your app writes: GET and POST with its own HTTP client, and a name for error messages. See <a href="https://github.com/Letdown2491/electuary/blob/main/crates/electuary-wallet/src/http.rs">the reference wallet’s version</a>.</figcaption>
+    </figure>
+  </section>
+
+  <section class="band" aria-labelledby="ideas-head">
+    <div class="container">
+      <h2 id="ideas-head">What you can build</h2>
+      <div class="guide guide--four">
+        <div><h3>Wallets</h3><p>Phone, desktop or browser wallets that keep users’ addresses private. The client library does the hard parts.</p></div>
+        <div><h3>Checkouts and payment pages</h3><p>A shop’s backend runs the library with its own wallet and sees each payment arrive, before it confirms.</p></div>
+        <div><h3>Alerts and bots</h3><p>The live stream announces every new block, and every server reports minimum, normal and priority fees.</p></div>
+        <div><h3>Monitors and dashboards</h3><p>Every server answers a small public status request. The <a href="status.html">network status page</a> is built on it, and <a href="https://github.com/Letdown2491/electuary/blob/main/site/status.js">its code</a> is a starting point.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="container section" aria-labelledby="lib-head">
+    <h2 id="lib-head">What the client library handles</h2>
+    <div class="guide">
+      <div><h3>Headers</h3><p>It checks block headers against checkpoints shipped with each release, so your app never runs RandomX.</p></div>
+      <div><h3>Finding payments</h3><p>It matches filters on the device and downloads matching blocks alongside decoys.</p></div>
+      <div><h3>Checking servers</h3><p>It compares servers’ answers, and if they differ, checks the block itself.</p></div>
+      <div><h3>Sending</h3><p>It builds and signs payments on the device, and raises the fee on one that’s stuck.</p></div>
+      <div><h3>Live updates</h3><p>It spots your users’ unconfirmed payments in the live stream and flags attempted double spends.</p></div>
+      <div><h3>Restores and vaults</h3><p>It restores from a 24-word phrase, starting at a birthday block, and watches multisig vaults.</p></div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="app-head">
+    <div class="container">
+      <h2 id="app-head">What your app handles</h2>
+      <ul class="rows">
+        <li><h3>Requests</h3><p>Implement <code>Server</code>, above, with the HTTP client you already use.</p></li>
+        <li><h3>The live stream</h3><p>Keep a WebSocket open to <code>wss://&lt;server&gt;/v1/stream</code> and pass its mempool batches to the library.</p></li>
+        <li><h3>Storage</h3><p>Save the wallet state the library hands back, and keep the recovery phrase encrypted.</p></li>
+        <li><h3>Servers</h3><p>Ship at least two, run by different people. The <a href="status.html">network status page</a> lists the public ones.</p></li>
+        <li><h3>Privacy</h3><p>Follow the protocol’s <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md#9-privacy-rules-for-wallets">privacy rules for wallets</a>, on decoys, request timing and submitting payments. They’re what stop servers from learning your users’ addresses.</p></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="container section" aria-labelledby="route-head">
+    <h2 id="route-head">Choose your route</h2>
+    <ul class="rows">
+      <li>
+        <h3>A Rust app</h3>
+        <div class="rows__body">
+          <p>The simplest route. The library isn’t on crates.io yet, so add it from a release tag in your <code>Cargo.toml</code>:</p>
+          <div class="cmd">
+            <pre><code>electuary-client = { git = "https://github.com/Letdown2491/electuary", tag = "v0.1.1" }</code></pre>
+            <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+          </div>
+        </div>
+      </li>
+      <li><h3>A browser or phone app</h3><p>The library has no native dependencies and builds for WebAssembly, which is tested on every change. There are no JavaScript, Kotlin or Swift bindings yet, so you’d write a thin layer over it. Servers accept requests from any website.</p></li>
+      <li><h3>Another language</h3><p>Possible, but a big job: you’d reimplement the filters, header checks, Scruple’s transaction format and its SQIsign signatures. The <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">protocol</a> and <a href="https://github.com/Letdown2491/electuary/blob/main/docs/filters-v1.md">filter</a> specs come with test vectors to check each part.</p></li>
+    </ul>
+  </section>
+
+  <section class="band" aria-labelledby="stands-head">
+    <div class="container">
+      <h2 id="stands-head">Where it stands</h2>
+      <div class="guide">
+        <div><h3>Ready now</h3><p>Syncing, sending, fee bumps, live updates and watching multisig vaults.</p></div>
+        <div><h3>Coming in 0.2.0</h3><p>Spending from multisig vaults. Follow the <a href="https://github.com/Letdown2491/electuary/releases">releases</a> to hear when it lands.</p></div>
+        <div><h3>Worth knowing</h3><p>The code isn’t audited yet. Double-spend alerts can’t be verified independently, because Scruple’s node reports conflicts without proof.</p></div>
+      </div>
+      <p class="build-help">Stuck, or found a bug? <a href="https://github.com/Letdown2491/electuary/issues">Open an issue</a>. Security problems go through <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">private reporting</a>.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <p class="footer__statement">Free to build on, under the MIT licence.</p>
+    <nav class="footer__links" aria-label="Project">
+      <a href="https://github.com/Letdown2491/electuary">Source code</a>
+      <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
+      <a href="status.html">Network status</a>
+      <a href="build.html">Build on it</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">Server guide</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
+      <a href="https://scruple.money/">Scruple</a>
+    </nav>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks, nothing is loaded from other sites.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>
