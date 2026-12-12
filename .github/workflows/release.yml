@@ -94,6 +94,9 @@ jobs:
     environment: crates-io
     permissions:
       contents: read
+      # Trusted publishing: GitHub vouches for this run, and crates.io answers with a token that
+      # lasts about 30 minutes. Nothing is stored in the repository.
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -101,11 +104,14 @@ jobs:
         run: |
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "electuary-client") | .version')
           test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME doesn't match version $version"; exit 1; }
+      - name: Get a short-lived crates.io token
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
       - name: Publish to crates.io
         # Publishes every crate in dependency order, and waits for each to appear before the next.
         run: cargo publish --workspace --locked
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.ELECTUARY_CARGO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
   image:
     name: Container image
