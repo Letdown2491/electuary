@@ -185,7 +185,7 @@
       return `${v.count} servers agree on block ${fmt(v.height)} and its filters.${extra}`;
     }
     if (v.kind === 'differ') return `The servers give different answers at block ${fmt(v.height)}. Wallets check which one is right.`;
-    if (v.kind === 'single') return v.height != null ? `One server is answering, at block ${fmt(v.height)}. With a second, wallets can double-check it.` : 'One server is answering.';
+    if (v.kind === 'single') return v.height != null ? `One server is answering, at block ${fmt(v.height)}.` : 'One server is answering.';
     return 'No server is answering right now.';
   }
 
