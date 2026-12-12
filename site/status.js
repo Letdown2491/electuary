@@ -191,8 +191,6 @@
 
   async function run(board) {
     const verdict = document.querySelector('[data-verdict]');
-    const plate = document.querySelector('[data-tip-plate]');
-    const tip = document.querySelector('[data-tip]');
     const stamp = document.querySelector('[data-updated]');
     const body = board.querySelector('tbody');
     const servers = await loadServers();
@@ -200,6 +198,7 @@
       board.querySelector('[data-empty]').hidden = false;
       return;
     }
+    verdict.textContent = 'Checking the servers';
     verdict.hidden = false;
     let running = false;
     const tick = async () => {
@@ -217,9 +216,7 @@
       const text = verdictText(v);
       if (verdict.textContent !== text) verdict.textContent = text;
       verdict.dataset.kind = v.kind;
-      plate.hidden = v.kind !== 'agree';
-      if (v.kind === 'agree') tip.textContent = fmt(v.height);
-      stamp.textContent = 'Checked at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      stamp.textContent = ', last at ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       board.removeAttribute('aria-busy');
       running = false;
     };

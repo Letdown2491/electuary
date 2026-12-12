@@ -109,6 +109,12 @@
     return hours < 48 ? `${hours} hr ago` : `${Math.floor(hours / 24)} days ago`;
   }
 
+  // The chip's colour follows data-state.
+  function setState(text) {
+    state.textContent = text;
+    state.dataset.state = text.toLowerCase();
+  }
+
   function showFees(f) {
     feeLine.textContent = `Fees now: ${fmt(f.minimum)} / ${fmt(f.normal)} / ${fmt(f.priority)} grains per byte`;
   }
@@ -175,7 +181,7 @@
       };
       const next = () => {
         if (mine !== session) return;
-        state.textContent = 'Reconnecting';
+        setState('Reconnecting');
         current = (current + 1) % servers.length;
         if (tried + 1 < servers.length) { connect(tried + 1); return; }
         stop();
@@ -188,7 +194,7 @@
       socket = ws;
       ws.binaryType = 'arraybuffer';
       let live = false, loaded = false;
-      const showState = () => { if (mine === session && loaded) state.textContent = live ? 'Live' : 'Connecting'; };
+      const showState = () => { if (mine === session && loaded) setState(live ? 'Live' : 'Connecting'); };
       ws.onopen = () => { live = true; showState(); };
       ws.onmessage = ({ data }) => {
         if (mine !== session || !(data instanceof ArrayBuffer)) return;

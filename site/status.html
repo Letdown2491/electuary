@@ -65,44 +65,37 @@
   </div>
 </header>
 
-<main id="main">
-  <section class="container status-hero">
-    <div>
-      <h1>Network status</h1>
-      <p class="lead">Every public server, checked live the way your wallet checks them.</p>
-    </div>
-    <div class="tip-plate" data-tip-plate hidden>
-      <p class="tip-plate__label">Latest block they agree on</p>
-      <p class="tip-plate__fig" data-tip></p>
-      <p class="tip-plate__note" data-updated>Not checked yet</p>
-    </div>
+<main id="main" class="dash">
+  <section class="container dash__top">
+    <h1>Network status</h1>
+    <p class="verdict dash__verdict" data-verdict aria-live="polite" hidden></p>
   </section>
 
   <section class="band" aria-labelledby="board-head">
     <div class="container">
       <div class="board-head">
         <h2 id="board-head">Servers</h2>
-        <p>Refreshes every 30 seconds</p>
+        <p>Refreshes every 30 seconds<span class="dash__stamp" data-updated></span></p>
       </div>
+      <p class="dash__intro">Every public server, checked live the way your wallet checks them.</p>
       <table class="board" data-board="full">
         <caption class="visually-hidden">Every public Electuary server and its live state</caption>
         <thead><tr><th scope="col">Server</th><th scope="col">Operator</th><th scope="col">State</th><th scope="col" class="num">Block</th><th scope="col" class="num">Block hash</th><th scope="col" class="num">Fees</th><th scope="col" class="num">Version</th><th scope="col" class="num">Answered in</th></tr></thead>
         <tbody><tr data-empty hidden><td colspan="8">No public servers are listed yet. The first is being set up; if you run one, <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json">add it to the list</a>.</td></tr></tbody>
       </table>
       <noscript><p class="board-note">The live table needs JavaScript. The addresses are in <a href="servers.json">servers.json</a>.</p></noscript>
-      <div class="board-foot">
-        <p class="verdict" data-verdict aria-live="polite" hidden></p>
-        <p class="board-foot__fees" data-fees-note>Fees: grains per byte, minimum / normal / priority</p>
+      <div class="board-foot" data-fees-note>
+        <p class="board-foot__fees">Fees: grains per byte, minimum / normal / priority</p>
       </div>
     </div>
   </section>
 
-  <section class="container section" aria-labelledby="blocks-head" data-latest hidden>
+  <section class="container section latest" aria-labelledby="blocks-head" data-latest hidden>
     <div class="board-head">
       <h2 id="blocks-head">Latest blocks</h2>
-      <p data-latest-state></p>
+      <p class="chip" data-latest-state></p>
     </div>
-    <p class="section-intro latest-intro">Streamed from an Electuary server straight to this page, the way a wallet follows the chain.</p>
+    <p class="dash__intro">Streamed from an Electuary server straight to this page, the way a wallet follows the chain.</p>
     <table class="board blocks">
       <caption class="visually-hidden">The five most recent Scruple blocks, newest first</caption>
       <thead><tr><th scope="col">Block</th><th scope="col">Hash</th><th scope="col" class="num">Found</th></tr></thead>
