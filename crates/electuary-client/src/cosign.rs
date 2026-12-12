@@ -11,6 +11,7 @@ use electuary_xsl::partial::{MultisigDescriptor, PartialInput, PartialSig, Parti
 use electuary_xsl::types::{
     OutPoint, Output, SpentOutput, Transaction, ADDR_VERSION_V2, MAX_TX_IO, PK_LEN, SIG_LEN,
 };
+use electuary_xsl::vault::Vault;
 use electuary_xsl::Hash32;
 use rand_core::{CryptoRng, RngCore};
 use serde::{Deserialize, Serialize};
@@ -618,19 +619,13 @@ pub fn find_vault(state: &WalletState, p: &PartialTx) -> Option<usize> {
         .map(|(_, v)| v)
 }
 
-/// The cosigner of vault `v` who owns `pubkey` at vault address `addr_hash`.
-pub fn cosigner_of(
-    state: &WalletState,
-    v: usize,
-    addr_hash: &Hash32,
-    pubkey: &[u8; PK_LEN],
-) -> Option<usize> {
-    let index = *state.owned(Account::Vault(v)).get(addr_hash)? as usize;
-    state.vaults[v]
-        .vault
+/// The cosigner of `vault` who owns `pubkey` at address `index`. The index comes from
+/// [`WalletState::owned`], which is worth building once for many lookups.
+pub fn cosigner_of(vault: &Vault, index: u32, pubkey: &[u8; PK_LEN]) -> Option<usize> {
+    vault
         .cosigners
         .iter()
-        .position(|c| c.pool.get(index) == Some(pubkey))
+        .position(|c| c.pool.get(index as usize) == Some(pubkey))
 }
 
 /// Fees above this many grains a byte get a warning: the minimum is 1.
@@ -728,37 +723,28 @@ pub fn review(state: &WalletState, p: &PartialTx) -> Result<Review, Error> {
 }
 
 /// Add this wallet's signatures to a payment from one of its vaults. Returns how many were
-/// added. Only vault addresses are signed: never the wallet's own single-key coins, which a
-/// proposer could otherwise slip into a vault payment.
+/// added. Only the addresses of the vault [`review`] describes are signed: never the wallet's
+/// own single-key coins, nor another vault's, which a proposer could otherwise slip into the
+/// payment.
 pub fn sign(
     state: &WalletState,
     seed: &MasterSeed,
     p: &mut PartialTx,
     rng: &mut (impl RngCore + CryptoRng),
 ) -> Result<usize, Error> {
-    let mine: Vec<(usize, usize, HashMap<Hash32, u32>)> = (0..state.vaults.len())
-        .filter_map(|v| Some((v, state.vaults[v].me?, state.owned(Account::Vault(v)))))
-        .filter(|(_, _, owned)| {
-            p.inputs
-                .iter()
-                .any(|i| owned.contains_key(&i.spent.output.addr_hash))
-        })
-        .collect();
-    if mine.is_empty() {
-        return Err(Error::new(match find_vault(state, p) {
-            Some(_) => "this wallet only watches the vault, so it can't sign",
-            None => "this payment doesn't spend from any vault in this wallet",
-        }));
-    }
+    let v = find_vault(state, p)
+        .ok_or_else(|| Error::new("this payment doesn't spend from any vault in this wallet"))?;
+    let me = state.vaults[v]
+        .me
+        .ok_or_else(|| Error::new("this wallet only watches the vault, so it can't sign"))?;
+    let owned = state.owned(Account::Vault(v));
+    let vault = &state.vaults[v].vault;
     p.sign(
         |version, addr, pk| {
             let pk = pk.filter(|_| version == ADDR_VERSION_V2)?;
-            mine.iter().find_map(|(v, me, owned)| {
-                let index = *owned.get(addr)?;
-                let vault = &state.vaults[*v].vault;
-                (vault.cosigners[*me].pool[index as usize] == *pk)
-                    .then(|| seed.vault_key_at(vault.account, index))
-            })
+            let index = *owned.get(addr)?;
+            (vault.cosigners[me].pool[index as usize] == *pk)
+                .then(|| seed.vault_key_at(vault.account, index))
         },
         rng,
     )

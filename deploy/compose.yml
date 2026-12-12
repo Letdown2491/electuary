@@ -1,8 +1,9 @@
 # Electuary and Caddy next to a Scruple node running on the same host.
 #
-# 1. Set ELECTUARY_DOMAIN in deploy/.env (beside this file) (for example electuary.example.com) and point its DNS here.
-# 2. Set SCRUPLE_RPC_TOKEN in .env to the token the node was started with (`--rpc-token`), and
-#    keep it private: chmod 600 deploy/.env.
+# 1. In deploy/.env, beside this file, set ELECTUARY_DOMAIN (for example electuary.example.com)
+#    and point its DNS here.
+# 2. In the same file, set SCRUPLE_RPC_TOKEN to the token the node was started with
+#    (`--rpc-token`), and keep it private: chmod 600 deploy/.env.
 # 3. docker compose -f deploy/compose.yml up -d
 #
 # Both services use the host network, so Electuary can reach the node's RPC on 127.0.0.1 and

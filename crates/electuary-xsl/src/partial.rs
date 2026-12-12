@@ -26,6 +26,8 @@ use crate::Hash32;
 
 const XSLMS_VERSION: u8 = 1;
 const SINGLE_SIG_AUTH_LEN: usize = 1 + PK_LEN + SIG_LEN;
+/// Most signatures a payment may carry, as in Scruple's wallet.
+pub const MAX_PARTIAL_TX_SIGNATURES: usize = 512;
 
 /// Valid signatures by address, then by the signer's position: `(key, signature)`.
 type Found = BTreeMap<(u8, Hash32), BTreeMap<u8, ([u8; PK_LEN], [u8; SIG_LEN])>>;
@@ -241,6 +243,32 @@ impl PartialTx {
                 }
             }
         }
+        // As Scruple: no more signatures than there are signers, at most 512, and one per key
+        // and address, so a crafted payment can't make every check verify thousands of copies.
+        let slots: usize = self
+            .required()
+            .iter()
+            .map(|(v, h)| match (*v, by_hash.get(h)) {
+                (ADDR_VERSION_V1, _) => 1,
+                (_, Some(d)) => d.pubkeys.len(),
+                (_, None) => 0,
+            })
+            .sum();
+        let max = slots.min(MAX_PARTIAL_TX_SIGNATURES);
+        if self.signatures.len() > max {
+            return Err(format!(
+                "{} signatures, more than the {max} this payment can use",
+                self.signatures.len()
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        if !self
+            .signatures
+            .iter()
+            .all(|s| seen.insert((s.addr_hash, s.pubkey)))
+        {
+            return Err("the payment repeats a signature".into());
+        }
         let size = self.signed_size_with(&by_hash)?;
         if size > MAX_TX_SIZE {
             return Err(format!(
@@ -407,10 +435,22 @@ impl PartialTx {
                 "these are different payments, so their signatures can't be combined".into(),
             );
         }
+        let required = self.required();
+        let descriptors = self.descriptors.clone();
+        let signer = |s: &PartialSig| {
+            (required.contains(&(ADDR_VERSION_V1, s.addr_hash))
+                && address_hash_v1(&s.pubkey) == s.addr_hash)
+                || (required.contains(&(ADDR_VERSION_V2, s.addr_hash))
+                    && descriptors.iter().any(|d| {
+                        d.addr_hash() == s.addr_hash && d.pubkeys.binary_search(&s.pubkey).is_ok()
+                    }))
+        };
         let mut added = 0;
         for s in &other.signatures {
-            if !verify_signature(&s.pubkey, &sighash, &s.sig)
+            // Only signatures by the payment's own signers, as Scruple keeps.
+            if !signer(s)
                 || self.has_valid(&s.addr_hash, &s.pubkey, &sighash)
+                || !verify_signature(&s.pubkey, &sighash, &s.sig)
             {
                 continue;
             }
@@ -852,5 +892,23 @@ mod tests {
         let mut unsorted = p.clone();
         unsorted.inputs.swap(0, 1);
         assert!(unsorted.validate().is_err());
+
+        // Repeated signatures, or more than there are signers, are refused.
+        let sig = PartialSig {
+            addr_hash: p.descriptors[0].addr_hash(),
+            pubkey: p.descriptors[0].pubkeys[0],
+            sig: [1; SIG_LEN],
+        };
+        let mut twice = p.clone();
+        twice.signatures = vec![sig.clone(), sig.clone()];
+        assert!(twice.validate().unwrap_err().contains("repeats"));
+        let mut many = p.clone();
+        many.signatures = (0..4)
+            .map(|i| PartialSig {
+                pubkey: [i; PK_LEN],
+                ..sig.clone()
+            })
+            .collect();
+        assert!(many.validate().unwrap_err().contains("more than"));
     }
 }

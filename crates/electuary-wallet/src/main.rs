@@ -201,8 +201,8 @@ enum VaultCommand {
     /// Add a vault from a `.scruple-vault.json` backup or a file holding an `xslms1:v:`
     /// message, as Scruple's wallet exports them. Use - to read it from standard input.
     Import {
-        /// The file.
-        file: PathBuf,
+        /// The file, the message itself, or - for standard input.
+        file: String,
     },
     /// List the wallet's vaults with their balances.
     List {
@@ -911,15 +911,7 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
     let mut s = Session::open(cli, network);
     match command {
         VaultCommand::Import { file } => {
-            let text = if file.as_os_str() == "-" {
-                let mut t = String::new();
-                std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)
-                    .unwrap_or_else(|e| fail(e));
-                t
-            } else {
-                std::fs::read_to_string(file)
-                    .unwrap_or_else(|e| fail(format!("{}: {e}", file.display())))
-            };
+            let text = read_arg(file);
             let rescan = s.contents.state.base() > 0;
             let seed = s.seed();
             let (v, joined) = pairing::import(&mut s.contents.state, &seed, network, &text)
@@ -1368,17 +1360,7 @@ fn read_payments(s: &Session, args: &[String]) -> PartialTx {
         {
             open.clone()
         } else {
-            let text = if arg == "-" {
-                let mut t = String::new();
-                std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)
-                    .unwrap_or_else(|e| fail(e));
-                t
-            } else if std::path::Path::new(arg).is_file() {
-                std::fs::read_to_string(arg).unwrap_or_else(|e| fail(format!("{arg}: {e}")))
-            } else {
-                arg.clone()
-            };
-            cosign::parse_payment(&text, s.network).unwrap_or_else(|e| fail(e))
+            cosign::parse_payment(&read_arg(arg), s.network).unwrap_or_else(|e| fail(e))
         };
         match &mut combined {
             None => combined = Some(p),
@@ -1404,7 +1386,7 @@ fn print_signers(s: &Session, review: &Review, indent: &str) {
         vault_addrs.iter().all(|p| {
             p.signed
                 .iter()
-                .any(|pk| cosign::cosigner_of(state, review.vault, &p.addr_hash, pk) == Some(c))
+                .any(|pk| cosign::cosigner_of(vault, owned[&p.addr_hash], pk) == Some(c))
         })
     };
     let names: Vec<&str> = (0..vault.cosigners.len())

@@ -203,7 +203,8 @@ pub struct Response {
 
 impl Response {
     /// What key 0 signs: the network, the session, the creator's key 0, the joiner's key 0 and,
-    /// for a pool of more than one key, the pool's size and a hash of the rest of it.
+    /// for a pool of more than one key, the pool's size and a hash of the rest of it. `pool`
+    /// must not be empty.
     pub fn pop_digest(
         network: Network,
         session: &[u8; 8],
@@ -236,6 +237,7 @@ impl Response {
         key0: &KeyPair,
         rng: &mut (impl RngCore + CryptoRng),
     ) -> Result<Self, String> {
+        invite.check()?;
         check_label(&label)?;
         if pool.len() != usize::from(invite.pool_size) || pool[0] != key0.pubkey {
             return Err("the pool doesn't match the invite or the signing key".into());
@@ -254,6 +256,7 @@ impl Response {
     /// Check a reply against the invite it answers, as Scruple's wallet does: same session,
     /// a full pool of genuine keys, and a valid proof from key 0.
     pub fn verify(&self, network: Network, invite: &Invite) -> Result<(), String> {
+        invite.check()?;
         if self.session != invite.session {
             return Err("that reply is to a different invite".into());
         }
