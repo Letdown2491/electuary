@@ -1,3 +1,8 @@
 [
-  { "url": "https://node1.electuary.xyz", "operator": "Letdown2491" }
+  {
+    "url": "https://node1.electuary.xyz",
+    "operator": "geek",
+    "nip05": "geek@electuary.xyz",
+    "npub": "npub1m2jphmdkskgnvwl5gplksl9e0zwv2sldqf9mwlpz6tyymz84g9fsqr3wgu"
+  }
 ]

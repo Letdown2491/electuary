@@ -19,20 +19,23 @@
   live.setAttribute('role', 'status');
   document.body.append(live);
   const announce = (text) => { live.textContent = ''; setTimeout(() => { live.textContent = text; }, 50); };
+  // A button copies its data-copy value, or else the command beside it. Delegated, so buttons
+  // the status page adds later work too.
   if (navigator.clipboard) {
-    document.querySelectorAll('[data-copy]').forEach((btn) => {
-      btn.hidden = false;
-      btn.addEventListener('click', async () => {
-        const code = btn.parentElement.querySelector('code');
-        try {
-          await navigator.clipboard.writeText(code.textContent);
-          btn.textContent = 'Copied ✓';
-          announce('Copied to the clipboard');
-        } catch {
-          btn.textContent = 'Select and copy';
-        }
-        setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
-      });
+    document.querySelectorAll('[data-copy]').forEach((btn) => { btn.hidden = false; });
+    document.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-copy]');
+      if (!btn) return;
+      const text = btn.dataset.copy || btn.parentElement.querySelector('code').textContent;
+      const label = btn.dataset.label || (btn.dataset.label = btn.textContent);
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.textContent = 'Copied ✓';
+        announce('Copied to the clipboard');
+      } catch {
+        btn.textContent = 'Select and copy';
+      }
+      setTimeout(() => { btn.textContent = label; }, 2000);
     });
   }
 
@@ -128,17 +131,18 @@
       const row = el('label', 'picker__row');
       const box = el('input'); box.type = 'checkbox'; box.value = server.url.replace(/\/+$/, '');
       const name = el('span', 'picker__host', S.label(server));
-      if (server.operator) name.append(el('span', 'picker__op', server.operator));
+      if (S.who(server)) name.append(el('span', 'picker__op', S.who(server)));
       row.append(box, name);
       picker.append(row);
       box.addEventListener('change', () => render([...picker.querySelectorAll('input:checked')].map((b) => b.value)));
       return { server, box };
     });
-    // Suggest the first two servers run by different operators.
+    // Suggest the first two servers run by different operators, known by npub where given.
+    const id = (s) => s.npub || s.operator;
     const chosen = [];
     rows.forEach((row) => {
       if (chosen.length >= 2) return;
-      if (chosen.some((c) => c.server.operator && c.server.operator === row.server.operator)) return;
+      if (chosen.some((c) => id(c.server) && id(c.server) === id(row.server))) return;
       chosen.push(row);
     });
     chosen.forEach((row) => { row.box.checked = true; });

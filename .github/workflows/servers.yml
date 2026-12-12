@@ -1,0 +1,18 @@
+name: Server list
+
+on:
+  push:
+    paths: ["site/servers.json", "site/.well-known/**", "tools/check_servers.py", ".github/workflows/servers.yml"]
+  pull_request:
+    paths: ["site/servers.json", "site/.well-known/**", "tools/check_servers.py", ".github/workflows/servers.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check servers.json
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/check_servers.py

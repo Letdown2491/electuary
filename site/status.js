@@ -121,14 +121,32 @@
     if (!Array.isArray(list)) return [];
     const local = location.protocol === 'http:';
     return list.filter((s) => s && typeof s.url === 'string' && (s.url.startsWith('https://') || (local && s.url.startsWith('http://'))))
-      .map((s) => ({ url: s.url, operator: typeof s.operator === 'string' ? s.operator : '' }));
+      .map((s) => ({
+        url: s.url,
+        operator: typeof s.operator === 'string' ? s.operator : '',
+        nip05: typeof s.nip05 === 'string' && /^[a-z0-9._-]+@[a-z0-9.-]+\.[a-z]+$/.test(s.nip05) ? s.nip05 : '',
+        npub: typeof s.npub === 'string' && /^npub1[02-9ac-hj-np-z]{58}$/.test(s.npub) ? s.npub : '',
+      }));
   }
+
+  // Who runs it: the NIP-05 address if listed (`_@domain` shown as the domain), else the name.
+  const who = (s) => (s.nip05 ? s.nip05.replace(/^_@/, '') : s.operator);
+  const shortNpub = (npub) => npub.slice(0, 9) + '…' + npub.slice(-4);
 
   function row(r) {
     const tr = el('tr');
     const name = el('td', 'board__server');
     name.append(el('span', 'board__host', label(r.server)));
-    if (r.server.operator) name.append(el('span', 'board__operator', r.server.operator));
+    if (who(r.server)) name.append(el('span', 'board__operator', who(r.server)));
+    if (r.server.npub && navigator.clipboard) {
+      const btn = el('button', 'board__npub', shortNpub(r.server.npub));
+      btn.type = 'button';
+      btn.dataset.copy = r.server.npub;
+      btn.setAttribute('aria-label', 'Copy the operator’s Nostr key, ' + shortNpub(r.server.npub));
+      name.append(btn);
+    } else if (r.server.npub) {
+      name.append(el('span', 'board__npub', r.server.npub));
+    }
     tr.append(name);
     tr.append(el('td', 'board__state is-' + r.state.replace(' ', '-'), stateText[r.state] || r.state));
     tr.append(el('td', 'num board__fig', r.height != null ? fmt(r.height) : ''));
@@ -189,6 +207,6 @@
   }
 
   // Shared with site.js, which lists the same servers in the home page's picker.
-  window.ElectuaryStatus = { loadServers, label, parseStatus };
+  window.ElectuaryStatus = { loadServers, label, who, parseStatus };
   document.querySelectorAll('[data-board]').forEach(run);
 })();
