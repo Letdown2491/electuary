@@ -1,0 +1,18 @@
+[package]
+name = "phone-benchmark"
+description = "Times electuary-client's slow parts on a phone"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Kept out of the main workspace, so its HTTP client isn't part of the wallet's dependencies.
+[workspace]
+
+[dependencies]
+electuary-client = { path = "../../crates/electuary-client" }
+electuary-xsl = { path = "../../crates/electuary-xsl" }
+pollster = "0.4"
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
