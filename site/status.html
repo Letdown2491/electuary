@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network status: Electuary</title>
+<meta name="description" content="Live status of every public Electuary server, checked against each other from your browser.">
+<meta name="referrer" content="no-referrer">
+<link rel="canonical" href="https://electuary.xyz/status.html">
+<meta name="theme-color" content="#13110c">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Electuary">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Network status: Electuary">
+<meta property="og:description" content="Live status of every public Electuary server, checked against each other from your browser.">
+<meta property="og:url" content="https://electuary.xyz/status.html">
+<meta property="og:image" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:secure_url" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Network status: Electuary">
+<meta name="twitter:description" content="Live status of every public Electuary server, checked against each other from your browser.">
+<meta name="twitter:image" content="https://electuary.xyz/img/share.jpg">
+<meta name="twitter:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/chivo-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="slab">
+  <div class="container slab__row">
+    <a class="wordmark" href="./" aria-label="Electuary home">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" fill="none" stroke="currentColor" stroke-width="3"/><path fill="currentColor" d="M8 8h16v3.5H8zM8 14.25h9v3.5H8zM8 20.5h16V24H8z"/><path class="mark__hit" d="M19.75 14.25h4.25v3.5h-4.25z"/></svg>
+      <span>electuary</span>
+    </a>
+    <nav class="slab__nav" aria-label="Main">
+      <a href="./#how">How it works</a>
+      <a href="./#run">Run a server</a>
+      <a href="./#faq">Questions</a>
+      <a href="status.html" aria-current="page">Status</a>
+      <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+    </nav>
+    <a class="btn btn--primary slab__cta" href="./#use">Try it</a>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Main, small screens">
+        <a href="./#how">How it works</a>
+        <a href="./#use">Try it</a>
+        <a href="./#run">Run a server</a>
+        <a href="./#faq">Questions</a>
+        <a href="status.html">Network status</a>
+        <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+      </nav>
+    </details>
+  </div>
+</header>
+
+<main id="main">
+  <section class="container status-hero">
+    <div>
+      <h1>Network status</h1>
+      <p class="lead">Every public server, compared the way your wallet compares them: the block and filters at the highest height they share.</p>
+    </div>
+    <div class="tip-plate" data-tip-plate hidden>
+      <p class="tip-plate__label">Latest block they agree on</p>
+      <p class="tip-plate__fig" data-tip></p>
+      <p class="tip-plate__note" data-updated>Not checked yet</p>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="board-head">
+    <div class="container">
+      <div class="board-head">
+        <h2 id="board-head">Servers</h2>
+        <p>Refreshes every 30 seconds</p>
+      </div>
+      <table class="board" data-board="full">
+        <caption class="visually-hidden">Every public Electuary server and its live state</caption>
+        <thead><tr><th scope="col">Server</th><th scope="col">State</th><th scope="col" class="num">Block</th><th scope="col" class="num">Block hash</th><th scope="col" class="num">Fees in grains per byte: minimum, normal, priority</th><th scope="col" class="num">Version</th><th scope="col" class="num">Answered in</th></tr></thead>
+        <tbody><tr data-empty hidden><td colspan="7">No public servers are listed yet. The first is being set up; if you run one, <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json">add it to the list</a>.</td></tr></tbody>
+      </table>
+      <noscript><p class="board-note">The live table needs JavaScript. The addresses are in <a href="servers.json">servers.json</a>.</p></noscript>
+      <p class="verdict" data-verdict aria-live="polite" hidden></p>
+    </div>
+  </section>
+
+  <section class="container section" aria-labelledby="guide-head">
+    <h2 id="guide-head">If something looks wrong</h2>
+    <div class="guide">
+      <div><h3>A server is unreachable</h3><p>Your wallet carries on with the others. To change its list, give each address its own <code>--set</code>, as in <code>electuary-wallet servers --set https://first.example --set https://second.example</code>.</p></div>
+      <div><h3>Servers disagree</h3><p>Your wallet finds the block where they differ, checks it itself and stops using the one that’s wrong.</p></div>
+      <div><h3>Your server isn’t listed</h3><p>Open a pull request adding it to <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json">servers.json</a>. The <a href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">server guide</a> covers setting one up.</p></div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <p class="footer__statement">This page asks each server directly. Nothing passes through this site.</p>
+    <nav class="footer__links" aria-label="Project">
+      <a href="https://github.com/Letdown2491/electuary">Source code</a>
+      <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
+      <a href="status.html">Network status</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">Server guide</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
+      <a href="https://scruple.money/">Scruple</a>
+    </nav>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks, nothing is loaded from other sites. MIT licence.</p>
+  </div>
+</footer>
+<script src="status.js" defer></script>
+<script src="site.js" defer></script>
+</body>
+</html>
