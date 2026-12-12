@@ -3,6 +3,12 @@
 
 use std::collections::HashMap;
 
+use electuary_xsl::address::{format_address, parse_address};
+use electuary_xsl::filter::block_filter;
+use electuary_xsl::keys::MasterSeed;
+use electuary_xsl::params::Network;
+use electuary_xsl::tx::{sign_spend, signed_size, unsigned_spend, Coin};
+use electuary_xsl::types::{Block, OutPoint, Output, SpentOutput, Transaction};
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use scruple::chain::{genesis_block, ChainState};
@@ -17,12 +23,6 @@ use scruple::types::{
     Utxo as SUtxo,
 };
 use serde_json::Value;
-use electuary_xsl::address::{format_address, parse_address};
-use electuary_xsl::filter::block_filter;
-use electuary_xsl::keys::MasterSeed;
-use electuary_xsl::params::Network;
-use electuary_xsl::tx::{sign_spend, signed_size, unsigned_spend, Coin};
-use electuary_xsl::types::{Block, OutPoint, Output, SpentOutput, Transaction};
 
 const PHRASE: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon \
     abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon \
@@ -269,9 +269,9 @@ fn signed_spends_pass_scruple_validation() {
 /// LWMA retargeting over chains with irregular, sometimes backwards timestamps.
 #[test]
 fn difficulty_matches_scruple() {
+    use electuary_xsl::pow;
     use rand_core::RngCore;
     use scruple::pow as spow;
-    use electuary_xsl::pow;
 
     let mut rng = ChaCha20Rng::from_seed([3u8; 32]);
     for (net, snet) in NETWORKS {

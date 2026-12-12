@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 
+use electuary_xsl::filter;
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use scruple::chain::genesis_block;
@@ -24,7 +25,6 @@ use scruple::params::{Network, NetworkParams, BLOCK_REWARD, BLOCK_VERSION};
 use scruple::types::{Block, BlockHeader, OutPoint, Output, Transaction, TxAuth, Utxo};
 use serde_json::{json, Value};
 use sqisign_rs::{Level1, SigningKey};
-use electuary_xsl::filter;
 
 const SCRUPLE_TAG: &str = "v0.0.6";
 const BLOCK_SPACING_SECS: u64 = 300;
