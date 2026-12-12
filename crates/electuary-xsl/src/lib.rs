@@ -6,6 +6,10 @@
 //! and WASM. Test vectors generated from the real `scruple` crate check that every encoding and
 //! hash matches it byte for byte.
 //!
+//! Multisig vaults are here too, as Scruple's wallets handle them: the vault itself
+//! ([`vault`]), the invites and replies that make one ([`pairing`]), and the payments cosigners
+//! pass between them ([`partial`]).
+//!
 //! It also holds the compact block filter format from `docs/filters-v1.md`, which both the
 //! server and the wallet use.
 

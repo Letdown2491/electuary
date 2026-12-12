@@ -94,7 +94,7 @@ If you prefer nginx, proxy to the same port, pass `Upgrade` and `Connection` hea
 
 ## Docker Compose instead
 
-[`deploy/compose.yml`](../deploy/compose.yml) runs the server and Caddy together, next to a node on the same machine, in place of steps 2 to 4. Give the node a token as in step 1, get the files with `git clone --branch v0.1.1 https://github.com/Letdown2491/electuary && cd electuary`, then put a `.env` file in `deploy/`, beside `compose.yml`, and keep it private (`chmod 600 deploy/.env`):
+[`deploy/compose.yml`](../deploy/compose.yml) runs the server and Caddy together, next to a node on the same machine, in place of steps 2 to 4. Give the node a token as in step 1, get the files with `git clone --branch v0.1.2 https://github.com/Letdown2491/electuary && cd electuary`, then put a `.env` file in `deploy/`, beside `compose.yml`, and keep it private (`chmod 600 deploy/.env`):
 
 ```bash
 ELECTUARY_DOMAIN=electuary.example.com

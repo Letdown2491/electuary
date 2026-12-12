@@ -19,9 +19,9 @@ Electrum-style servers keep an index of every address and answer questions about
 
 | Crate | What it is |
 | --- | --- |
-| `crates/electuary-xsl` | Scruple's data formats, hashing and signing. It needs no node and no RandomX, so it builds for WebAssembly, which CI checks on every change. Checked byte for byte against the real `scruple` crate. |
+| `crates/electuary-xsl` | Scruple's data formats, hashing and signing, multisig vaults included. It needs no node and no RandomX, so it builds for WebAssembly, which CI checks on every change. Checked byte for byte against the real `scruple` crate. |
 | `crates/electuary-protocol` | The message formats of the Electuary protocol, shared by the server and wallets. |
-| `crates/electuary-client` | The wallet library: header sync, filter matching, block download, server comparison and transaction building. |
+| `crates/electuary-client` | The wallet library: header sync, filter matching, block download, server comparison, transaction building, and making and cosigning multisig vaults. |
 | `crates/electuary-server` | The `electuary` server, which runs alongside a Scruple node. |
 | `crates/electuary-wallet` | `electuary-wallet`, the reference command-line wallet, built on `electuary-client`. |
 | `tools/scruple-compat` | Tests `electuary-xsl` against the `scruple` crate and generates the filter test vectors. |

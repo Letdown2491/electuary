@@ -14,6 +14,7 @@ Anything that could cost someone coins or privacy, or take a server down, for ex
 - a way for a server, or anyone watching the network, to learn which addresses a wallet owns beyond what [protocol v1](./docs/protocol-v1.md) section 9 already admits;
 - a crash, hang or runaway memory use in the server or wallet caused by data from the network;
 - a weakness in how the wallet file protects the recovery phrase;
+- a way for a vault payment or setup message to make the wallet sign something other than what it showed, or accept a vault it can't spend from;
 - a way past the server's limits that lets one client exhaust the server or its node.
 
 Bugs in Scruple itself belong with [the Scruple project](https://github.com/scruple-money/scruple).

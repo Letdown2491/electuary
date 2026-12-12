@@ -3,7 +3,8 @@
 //! The wallet never tells a server which addresses it owns. It syncs and checks headers,
 //! matches compact block filters on the device, downloads whole blocks when a filter matches
 //! (mixed with decoys), compares servers to catch one that lies, and builds and signs
-//! transactions locally.
+//! transactions locally. It also makes, joins, watches and cosigns multisig vaults in the
+//! formats Scruple's wallets use ([`vault`], [`pairing`], [`cosign`]).
 //!
 //! The crate does no file or network I/O of its own: apps implement [`Server`] for their
 //! transport (two methods, `get` and `post`) and store [`WalletState`] themselves, so it can run natively and in WASM.

@@ -138,7 +138,7 @@ enum Command {
     ForgetPending,
     /// Stay connected and report payments as they arrive, confirmed or not. Stop with Ctrl-C.
     Watch,
-    /// Multisig vaults made in Scruple's wallet and shared with other cosigners.
+    /// Multisig vaults: make or join one with other cosigners, watch it, and cosign its payments.
     Vault {
         #[command(subcommand)]
         command: VaultCommand,
@@ -198,8 +198,9 @@ enum VaultCommand {
         /// Its number in `vault setups`.
         number: usize,
     },
-    /// Add a vault from a `.scruple-vault.json` backup or a file holding an `xslms1:v:`
-    /// message, as Scruple's wallet exports them. Use - to read it from standard input.
+    /// Add a vault: one finished with `vault add` or in Scruple's wallet, as an `xslms1:v:`
+    /// message or a `.scruple-vault.json` backup. For a vault you joined, it checks the vault
+    /// holds your keys as you sent them.
     Import {
         /// The file, the message itself, or - for standard input.
         file: String,
