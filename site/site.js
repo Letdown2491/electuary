@@ -71,11 +71,114 @@
     });
   }
 
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const watchable = !still && 'IntersectionObserver' in window;
+
+  // Call `step` repeatedly while `el` is on screen and the tab is visible. Each call returns how
+  // many milliseconds to wait before the next.
+  const loop = (el, step) => {
+    let seen = false, timer = null, next = 0;
+    const go = () => {
+      if (timer || !seen || document.hidden) return;
+      timer = setTimeout(() => { timer = null; next = step(); go(); }, next);
+    };
+    const stop = () => { clearTimeout(timer); timer = null; };
+    new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen) go(); else stop(); }).observe(el);
+    document.addEventListener('visibilitychange', () => (document.hidden ? stop() : go()));
+  };
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+  // The hero's filter scan: a cursor sweeps the blocks, checking each filter; the matches and
+  // as many decoys are fetched alike, and only the gold dots say which were matches. It starts
+  // again with other blocks after a pause. Without script, or with reduced motion, it's a still.
+  const scan = document.querySelector('[data-scan]');
+  if (scan && watchable) {
+    const cols = Number(scan.dataset.cols);
+    const cells = [...scan.querySelectorAll('.f')];
+    const dots = [...scan.querySelectorAll('.dot')];
+    const cursor = scan.querySelector('.cursor');
+    const byCol = Array.from({ length: cols }, (_, c) => cells.filter((r) => Number(r.dataset.c) === c));
+    const x = (el) => Number(el.getAttribute('x'));
+    const x0 = x(cells[0]), pitch = x(cells[1]) - x0;
+    let picked = [], col = -1;
+    const choose = () => {
+      cells.forEach((r) => r.classList.remove('is-fetched', 'is-checked'));
+      // Only blocks clear of the headline, its text and the logs, wherever the layout puts them.
+      const keepOut = [...document.querySelectorAll('.hero__head h1, .hero__side, .logs')].map((el) => el.getBoundingClientRect());
+      const clear = (r) => {
+        const b = r.getBoundingClientRect();
+        return b.width > 0 && !keepOut.some((k) => b.right > k.left - 16 && b.left < k.right + 16 && b.bottom > k.top - 16 && b.top < k.bottom + 16);
+      };
+      const pool = cells.filter(clear);
+      if (pool.length < dots.length * 2) pool.push(...cells.filter((r) => !pool.includes(r)));
+      picked = Array.from({ length: dots.length * 2 }, () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+      dots.forEach((d, i) => {
+        d.setAttribute('x', x(picked[i]) + 12);
+        d.setAttribute('y', Number(picked[i].getAttribute('y')) + 12);
+        d.classList.add('is-off');
+      });
+    };
+    loop(scan, () => {
+      if (col >= 0) byCol[col].forEach((r) => r.classList.remove('is-checked'));
+      if (col === -1) choose();
+      col += 1;
+      if (col === cols) {
+        cursor.setAttribute('x', -20);
+        col = -1;
+        return 5000;
+      }
+      byCol[col].forEach((r) => r.classList.add('is-checked'));
+      cursor.setAttribute('x', x0 + col * pitch - 10);
+      picked.forEach((r, i) => {
+        if (Number(r.dataset.c) !== col) return;
+        r.classList.add('is-fetched');
+        if (dots[i]) dots[i].classList.remove('is-off');
+      });
+      return col === 0 ? 600 : 150;
+    });
+  }
+
+  // The example session types itself out once, when it scrolls into view. Without script, or
+  // with reduced motion, the whole session simply shows.
+  const term = document.querySelector('[data-term] code');
+  if (term && watchable) {
+    const parts = [...term.children].map((el) => ({ cls: el.className, text: el.textContent }));
+    const pre = term.parentElement;
+    pre.style.minHeight = pre.offsetHeight + 'px';
+    pre.setAttribute('aria-hidden', 'true');
+    const full = document.createElement('p');
+    full.className = 'visually-hidden';
+    full.textContent = parts.map((p) => (p.cls === 'term__cmd' ? '$ ' : '') + p.text).join('\n');
+    pre.after(full);
+    term.textContent = '';
+    const caret = document.createElement('span');
+    caret.className = 'term__caret';
+    term.append(caret);
+    const play = async () => {
+      for (const [i, p] of parts.entries()) {
+        const span = document.createElement('span');
+        span.className = p.cls;
+        caret.before(span, '\n');
+        if (p.cls === 'term__cmd') {
+          await sleep(i ? 900 : 400);
+          for (const ch of p.text) { span.textContent += ch; await sleep(38); }
+          await sleep(350);
+        } else {
+          const lines = p.text.split('\n');
+          for (const [j, line] of lines.entries()) { span.textContent += (j ? '\n' : '') + line; await sleep(260); }
+        }
+      }
+      caret.before('');
+    };
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { io.disconnect(); play(); } }, { threshold: 0.5 });
+    io.observe(pre);
+  }
+
   // The hero's two logs: the same wallet syncing against each kind of server. New lines run
   // for a few seconds, then stop. Static under reduced motion, and without script.
   const typical = document.querySelector('[data-stream="typical"]');
   const sealed = document.querySelector('[data-stream="electuary"]');
-  if (typical && sealed && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (typical && sealed && !still) {
     const leaky = [
       ['subscribe   xsl1pm2…r7a', 'your address'],
       ['get_history xsl1pm2…r7a', 'your payments'],
