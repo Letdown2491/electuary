@@ -65,17 +65,17 @@ Install [Caddy](https://caddyserver.com/docs/install) and give it this `/etc/cad
 
 ```text
 {
-    servers {
-        timeouts {
-            read_header 10s
-            idle 2m
-        }
-    }
+	servers {
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
 }
 
 electuary.example.com {
-    encode zstd gzip
-    reverse_proxy 127.0.0.1:8750
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8750
 }
 ```
 
