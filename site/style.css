@@ -92,7 +92,7 @@ a:hover { color: var(--color-accent-text); }
 .section { padding-block: var(--section-gap-s); }
 .band { padding-block: var(--section-gap-s); background: var(--color-paper-2); color: var(--color-ink); border-block: var(--rule-hair) solid var(--color-rule); }
 .band h2, .section h2 { margin-bottom: var(--space-xl); }
-.section-intro { font-size: var(--text-lead); color: var(--color-ink-2); max-width: 52ch; margin: calc(var(--space-md) - var(--space-xl)) 0 var(--space-xl); }
+.section-intro { font-size: var(--text-lead); color: var(--color-ink-2); max-width: 64ch; margin: calc(var(--space-md) - var(--space-xl)) 0 var(--space-xl); }
 
 /* How it works: four steps, read left to right */
 .flow { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap-columns); counter-reset: flow; }
