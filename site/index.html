@@ -402,28 +402,28 @@
               </div>
               <div class="platform" id="pf-linux-x86" data-platform="linux-x86">
                 <h4 class="platform__name">Linux, Intel or AMD</h4>
-                <div class="cmd"><pre><code>curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.1.2/electuary-v0.1.2-x86_64-unknown-linux-gnu.tar.gz &amp;&amp;
-curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.1.2/SHA256SUMS &amp;&amp;
+                <div class="cmd"><pre><code>curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.2.0/electuary-v0.2.0-x86_64-unknown-linux-gnu.tar.gz &amp;&amp;
+curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.2.0/SHA256SUMS &amp;&amp;
 grep x86_64-unknown-linux-gnu SHA256SUMS | sha256sum -c &amp;&amp;
-tar xzf electuary-v0.1.2-x86_64-unknown-linux-gnu.tar.gz &amp;&amp;
-sudo install electuary-v0.1.2-x86_64-unknown-linux-gnu/electuary-wallet /usr/local/bin/</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
+tar xzf electuary-v0.2.0-x86_64-unknown-linux-gnu.tar.gz &amp;&amp;
+sudo install electuary-v0.2.0-x86_64-unknown-linux-gnu/electuary-wallet /usr/local/bin/</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
               </div>
               <div class="platform" id="pf-linux-arm" data-platform="linux-arm">
                 <h4 class="platform__name">Linux, ARM64</h4>
-                <div class="cmd"><pre><code>curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.1.2/electuary-v0.1.2-aarch64-unknown-linux-gnu.tar.gz &amp;&amp;
-curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.1.2/SHA256SUMS &amp;&amp;
+                <div class="cmd"><pre><code>curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.2.0/electuary-v0.2.0-aarch64-unknown-linux-gnu.tar.gz &amp;&amp;
+curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.2.0/SHA256SUMS &amp;&amp;
 grep aarch64-unknown-linux-gnu SHA256SUMS | sha256sum -c &amp;&amp;
-tar xzf electuary-v0.1.2-aarch64-unknown-linux-gnu.tar.gz &amp;&amp;
-sudo install electuary-v0.1.2-aarch64-unknown-linux-gnu/electuary-wallet /usr/local/bin/</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
+tar xzf electuary-v0.2.0-aarch64-unknown-linux-gnu.tar.gz &amp;&amp;
+sudo install electuary-v0.2.0-aarch64-unknown-linux-gnu/electuary-wallet /usr/local/bin/</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
               </div>
               <div class="platform" id="pf-mac" data-platform="mac">
                 <h4 class="platform__name">Mac, Apple silicon</h4>
-                <div class="cmd"><pre><code>curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.1.2/electuary-v0.1.2-aarch64-apple-darwin.tar.gz &amp;&amp;
-curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.1.2/SHA256SUMS &amp;&amp;
+                <div class="cmd"><pre><code>curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.2.0/electuary-v0.2.0-aarch64-apple-darwin.tar.gz &amp;&amp;
+curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.2.0/SHA256SUMS &amp;&amp;
 grep aarch64-apple-darwin SHA256SUMS | shasum -a 256 -c &amp;&amp;
-tar xzf electuary-v0.1.2-aarch64-apple-darwin.tar.gz &amp;&amp;
+tar xzf electuary-v0.2.0-aarch64-apple-darwin.tar.gz &amp;&amp;
 sudo mkdir -p /usr/local/bin &amp;&amp;
-sudo install electuary-v0.1.2-aarch64-apple-darwin/electuary-wallet /usr/local/bin/</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
+sudo install electuary-v0.2.0-aarch64-apple-darwin/electuary-wallet /usr/local/bin/</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
               </div>
             </div>
             <p class="steps__more">Linux needs glibc 2.35 or newer, as in Ubuntu 22.04 and Debian 12. There’s no Intel Mac download yet, but with <a href="https://rustup.rs/">Rust</a> installed, <code>cargo install electuary-wallet</code> builds it from source.</p>
