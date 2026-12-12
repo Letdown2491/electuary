@@ -1,6 +1,6 @@
 # electuary-xsl
 
-Scruple's data formats, hashing and signing, for wallets, including multisig vaults and the payments their cosigners pass between them. It needs no node and no RandomX, so it builds for WebAssembly, and its output is checked byte for byte against the `scruple` crate.
+Scruple's data formats, hashing and signing, for wallets, including multisig vaults, the invites and replies that make them, and the payments their cosigners pass between them. It needs no node and no RandomX, so it builds for WebAssembly, and its output is checked byte for byte against the `scruple` crate.
 
 Most apps want [`electuary-client`](https://crates.io/crates/electuary-client), which builds on this crate.
 

@@ -69,11 +69,26 @@ mod as_message {
 /// Read a vault from a `.scruple-vault.json` backup or an `xslms1:v:` message, as Scruple's
 /// wallet exports them, and check it's for `network`.
 pub fn parse_vault(text: &str, network: Network) -> Result<Vault, Error> {
+    parse_vault_session(text, network).map(|(vault, _)| vault)
+}
+
+/// As [`parse_vault`], also returning the session id of the setup that made the vault, which
+/// only an `xslms1:v:` message carries. Every key is checked to be a genuine SQIsign key, as
+/// Scruple's wallet checks them.
+pub fn parse_vault_session(
+    text: &str,
+    network: Network,
+) -> Result<(Vault, Option<[u8; 8]>), Error> {
     let text = text.trim();
-    let (net, vault) = if text.starts_with("xslms1:") {
-        Vault::from_xslms(text).map_err(Error::new)?
+    let (net, session, vault) = if text
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("xslms1:"))
+    {
+        let (net, session, vault) = Vault::from_xslms_session(text).map_err(Error::new)?;
+        (net, Some(session), vault)
     } else {
-        parse_backup(text)?
+        let (net, vault) = parse_backup(text)?;
+        (net, None, vault)
     };
     if net != network {
         return Err(Error::new(format!(
@@ -82,7 +97,8 @@ pub fn parse_vault(text: &str, network: Network) -> Result<Vault, Error> {
             network.name()
         )));
     }
-    Ok(vault)
+    vault.check_keys().map_err(Error::new)?;
+    Ok((vault, session))
 }
 
 #[derive(Serialize, Deserialize)]

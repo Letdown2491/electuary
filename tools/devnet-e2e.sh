@@ -139,12 +139,27 @@ mine "$C0" 1
 same_as_node a
 W a balance 2>/dev/null | grep -q 'unconfirmed:' && die "A's bump is still pending after it confirmed"
 
-step "a 2-of-3 vault: A proposes a payment, B cosigns, and C sends it"
-VAULT=$(cargo run --quiet --release --locked -p electuary-client --example vault_message -- \
-    devnet 2 10 "$PHRASE_A" "$PHRASE_B" "$PHRASE_C")
-for w in a b c; do
-    echo "$VAULT" | W "$w" vault import - >/dev/null 2>&1 || die "importing the vault into $w failed"
+step "a 2-of-3 vault: A makes it and B and C join, then A proposes a payment, B cosigns, and C sends it"
+INVITE=$(W a vault create --name Devnet --threshold 2 --cosigners 3 --label a --pool 10 2>/dev/null |
+    grep '^xslms1:i:') || die "A couldn't start making the vault"
+for w in b c; do
+    W "$w" vault join "$INVITE" --label "$w" --out "$WORK/$w-reply.txt" --yes >/dev/null 2>&1 ||
+        die "$w couldn't join the vault"
 done
+W a vault add "$WORK/b-reply.txt" 2>/dev/null | grep -q '2 of 3 cosigners are in' || die "A couldn't add B's reply"
+W a vault add "$WORK/b-reply.txt" >/dev/null 2>&1 && die "A added B's reply twice"
+W a vault add "$WORK/c-reply.txt" --out "$WORK/vault.txt" >/dev/null 2>&1 || die "A couldn't finish the vault"
+for w in b c; do
+    W "$w" vault import "$WORK/vault.txt" 2>/dev/null | grep -q 'matches the invite you joined' ||
+        die "$w couldn't add the finished vault"
+done
+code() { W "$1" vault list --offline 2>/dev/null | sed -n 's/.*security code \([0-9-]*\)).*/\1/p'; }
+[ -n "$(code a)" ] || die "A doesn't show the vault's security code"
+for w in b c; do expect "$(code "$w")" "$(code a)" "the security code in $w"; done
+for w in a b c; do
+    W "$w" vault setups | grep -q '^none' || die "$w still has an unfinished setup"
+done
+echo "ok: three wallets made a vault together and agree on its security code"
 V0=$(W a vault receive Devnet --offline)
 [ "$(W b vault receive Devnet --offline)" = "$V0" ] || die "the cosigners disagree on the vault's address"
 # Funded by an ordinary payment, which needs one block where mined coins would need three
@@ -157,7 +172,7 @@ before=$(spendable c)
 sent=$(W a vault send Devnet "$C0" 1.25 --yes 2>/dev/null)
 PAY=$(grep '^xslms1:p:' <<<"$sent") || die "A's vault payment failed"
 FEE=$(sed -n 's/^Fee \([0-9.]*\) XSL .*/\1/p' <<<"$sent")
-grep -q 'signed by 1 of the 2 needed: cosigner' <<<"$sent" || die "A didn't sign its proposal"
+grep -q 'signed by 1 of the 2 needed: a$' <<<"$sent" || die "A didn't sign its proposal"
 W a vault status | grep -q '^vault Devnet: payment' || die "A doesn't keep its proposal open"
 W a vault send Devnet "$C0" 2 --yes >/dev/null 2>&1 && die "A proposed a second payment from coins the first one holds"
 SIGNED=$(W b vault sign "$PAY" --yes 2>/dev/null | grep '^xslms1:p:') || die "B couldn't cosign"

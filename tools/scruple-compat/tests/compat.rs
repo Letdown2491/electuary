@@ -621,3 +621,226 @@ fn vault_payments_match_scruple() {
     tampered.outputs[0].amount -= 1;
     assert!(tampered.finalize().is_err());
 }
+
+/// Making a vault: invites, replies and the finished vault are byte-identical in both, each
+/// accepts the other's replies, and the curve check on keys agrees with Scruple's. Covers both
+/// ways round: Scruple's wallet creating with Electuary joining, and the reverse.
+#[test]
+fn vault_setup_matches_scruple() {
+    use electuary_client::pairing;
+    use electuary_client::state::WalletState;
+    use electuary_xsl::check::valid_pubkey;
+    use electuary_xsl::pairing::Response;
+    use electuary_xsl::vault::{CosignerRole, Vault};
+    use scruple::crypto::{
+        derive_multisig_keypair, derive_multisig_pubkey, validate_public_key_curve,
+    };
+    use scruple::multisig_qr::{
+        CosignerRole as SRole, FinalVaultPayload, MultisigQrMessage, PairingInvite,
+        PairingResponse, VaultCosignerEntry,
+    };
+
+    let net = Network::Testnet;
+    let snet = SNetwork::Testnet;
+    let (account, pool_size) = (2u32, 4u16);
+    let seed = |b: u8| MasterSeed::from_bytes([b; 64]);
+    let (creator, ours, phone) = (seed(0x11), seed(0x22), seed(0x33));
+    let spool = |s: &MasterSeed| -> Vec<[u8; 83]> {
+        (0..u32::from(pool_size))
+            .map(|i| derive_multisig_pubkey(s.as_bytes(), account, i))
+            .collect()
+    };
+    let mut rng = ChaCha20Rng::from_seed([8; 32]);
+
+    // Scruple's wallet creates.
+    let session = [0x42; 8];
+    let theirs = PairingInvite {
+        network: snet,
+        session_id: session,
+        threshold: 2,
+        total_keys: 3,
+        vault_name: "Family".into(),
+        initiator_role: SRole::Desktop,
+        initiator_label: "pc".into(),
+        initiator_pubkey: spool(&creator)[0],
+        callback_url: Some("http://192.168.1.9:18334/pair".into()),
+        account,
+        pool_size,
+    };
+    let invite_msg = theirs.encode().unwrap();
+    let invite = pairing::parse_invite(&invite_msg, net).unwrap();
+    assert_eq!(invite.to_xslms(net).unwrap(), invite_msg);
+    assert_eq!(invite.pool_size, pool_size);
+
+    // Electuary joins, and Scruple accepts the reply.
+    let mut state = WalletState::new(net);
+    let reply_msg = pairing::join(
+        &mut state,
+        &ours,
+        net,
+        &invite,
+        "laptop".into(),
+        &|_| {},
+        &mut rng,
+    )
+    .unwrap();
+    let MultisigQrMessage::Response(reply) = MultisigQrMessage::decode(&reply_msg).unwrap() else {
+        panic!("expected a reply");
+    };
+    reply
+        .verify_for_session(snet, &session, &invite.key0)
+        .unwrap();
+    assert_eq!(reply.full_pubkey_pool(), spool(&ours));
+    assert!(reply
+        .verify_for_session(snet, &[1; 8], &invite.key0)
+        .is_err());
+
+    // A phone joins through Scruple's code, and Electuary accepts that reply too.
+    let (pk, sk) = derive_multisig_keypair(phone.as_bytes(), account, 0);
+    let phone_reply = PairingResponse::create_signed_with_pool(
+        snet,
+        session,
+        &invite.key0,
+        SRole::Phone,
+        "phone".into(),
+        pk,
+        &sk,
+        spool(&phone)[1..].to_vec(),
+    )
+    .unwrap();
+    let phone_msg = phone_reply.encode().unwrap();
+    let (_, decoded) = Response::from_xslms(&phone_msg).unwrap();
+    decoded.verify(net, &invite).unwrap();
+    assert_eq!(decoded.to_xslms(net).unwrap(), phone_msg);
+
+    // Scruple finishes the vault; Electuary builds the same bytes from the same parts.
+    let entry = |role, label: &str, pool: Vec<[u8; 83]>| VaultCosignerEntry {
+        role,
+        label: label.into(),
+        pubkey: pool[0],
+        extra_pubkeys: pool[1..].to_vec(),
+        backup_reserve: Vec::new(),
+    };
+    let payload = FinalVaultPayload::new_with_account(
+        snet,
+        session,
+        2,
+        "Family".into(),
+        account,
+        vec![
+            entry(SRole::Desktop, "pc", spool(&creator)),
+            entry(SRole::Desktop, "laptop", spool(&ours)),
+            entry(SRole::Phone, "phone", spool(&phone)),
+        ],
+    )
+    .unwrap();
+    let final_msg = payload.encode().unwrap();
+    let (_, mine) = Response::from_xslms(&reply_msg).unwrap();
+    let built = Vault::new(
+        "Family".into(),
+        2,
+        account,
+        vec![
+            electuary_xsl::vault::Cosigner {
+                role: CosignerRole::Desktop,
+                label: "pc".into(),
+                pool: spool(&creator),
+                reserve: vec![],
+            },
+            mine.cosigner(),
+            decoded.cosigner(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(built.to_xslms(net, session), final_msg);
+    assert_eq!(built.security_code(net), payload.security_code().unwrap());
+
+    // The joiner checks the finished vault against its invite and adds it.
+    let (v, joined) = pairing::import(&mut state, &ours, net, &final_msg).unwrap();
+    assert!(joined);
+    assert_eq!(state.vaults[v].vault, built);
+    assert!(state.vaults[v].me.is_some());
+
+    // Now Electuary creates, and a phone joins through Scruple's code.
+    let mut state = WalletState::new(net);
+    let new = pairing::NewVault {
+        name: "Shop".into(),
+        threshold: 2,
+        total: 2,
+        label: "till".into(),
+        pool_size,
+    };
+    let s = pairing::create(&mut state, &creator, net, new, &|_| {}, &mut rng).unwrap();
+    let ours_invite = state.setups[s].invite.clone();
+    let MultisigQrMessage::Invite(seen) =
+        MultisigQrMessage::decode(&ours_invite.to_xslms(net).unwrap()).unwrap()
+    else {
+        panic!("expected an invite");
+    };
+    assert_eq!(
+        (
+            seen.account,
+            seen.pool_size,
+            seen.threshold,
+            seen.total_keys
+        ),
+        (ours_invite.account, pool_size, 2, 2)
+    );
+    let acct = seen.account;
+    let (pk, sk) = derive_multisig_keypair(phone.as_bytes(), acct, 0);
+    let extra: Vec<[u8; 83]> = (1..u32::from(pool_size))
+        .map(|i| derive_multisig_pubkey(phone.as_bytes(), acct, i))
+        .collect();
+    let phone_msg = PairingResponse::create_signed_with_pool(
+        snet,
+        seen.session_id,
+        &seen.initiator_pubkey,
+        SRole::Phone,
+        "phone".into(),
+        pk,
+        &sk,
+        extra,
+    )
+    .unwrap()
+    .encode()
+    .unwrap();
+    let pairing::Added::Done { message, .. } =
+        pairing::add_reply(&mut state, &creator, net, &phone_msg).unwrap()
+    else {
+        panic!("expected the vault");
+    };
+    let MultisigQrMessage::FinalVault(fv) = MultisigQrMessage::decode(&message).unwrap() else {
+        panic!("expected a vault");
+    };
+    fv.validate_pubkeys().unwrap();
+    assert_eq!(fv.encode().unwrap(), message);
+    assert_eq!(
+        fv.security_code().unwrap(),
+        state.vaults[0].vault.security_code(net)
+    );
+
+    // The curve check agrees with Scruple's, on real keys and on damaged ones.
+    let mut r = ChaCha20Rng::from_seed([5; 32]);
+    let real = spool(&creator);
+    let mut cases: Vec<[u8; 83]> = real.clone();
+    cases.extend([[0; 83], [0xff; 83]]);
+    for i in 0..300 {
+        let mut k = real[i % real.len()];
+        let pos = rand_core::RngCore::next_u32(&mut r) as usize % 83;
+        k[pos] ^= 1 << (rand_core::RngCore::next_u32(&mut r) % 8);
+        cases.push(k);
+        let mut junk = [0u8; 83];
+        rand_core::RngCore::fill_bytes(&mut r, &mut junk);
+        junk[40] = 0;
+        junk[81] = 0;
+        cases.push(junk);
+    }
+    for k in &cases {
+        assert_eq!(
+            valid_pubkey(k),
+            validate_public_key_curve(k).is_ok(),
+            "{}",
+            hex::encode(k)
+        );
+    }
+}

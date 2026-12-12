@@ -504,6 +504,7 @@ dependencies = [
  "rand_core 0.6.4",
  "serde_json",
  "sqisign-rs",
+ "sqisign-verify",
  "zeroize",
 ]
 

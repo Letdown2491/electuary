@@ -188,6 +188,12 @@ pub struct WalletState {
     /// Multisig vaults the wallet watches.
     #[serde(default)]
     pub vaults: Vec<WalletVault>,
+    /// Vaults this wallet is making, waiting for cosigners to reply.
+    #[serde(default)]
+    pub setups: Vec<crate::pairing::Setup>,
+    /// Invites this wallet replied to, waiting for the finished vault.
+    #[serde(default)]
+    pub joins: Vec<crate::pairing::Join>,
 }
 
 /// Whose coins: the wallet's own keys, or one of its vaults (by position in
@@ -214,6 +220,8 @@ impl WalletState {
             pending: Vec::new(),
             unconfirmed: Vec::new(),
             vaults: Vec::new(),
+            setups: Vec::new(),
+            joins: Vec::new(),
         }
     }
 

@@ -812,15 +812,9 @@ fn imported_vaults_find_their_payments_and_keep_their_own_balance() {
     use electuary_xsl::vault::{Cosigner, CosignerRole, Vault};
 
     let seed = MasterSeed::from_phrase(PHRASE).unwrap();
-    // Only key 0 of our pool needs to be real, to recognise the wallet as a cosigner; the
-    // rest just have to differ.
-    let fake = |who: u8, i: u32| {
-        let mut k = [who; 83];
-        k[..4].copy_from_slice(&i.to_le_bytes());
-        k
-    };
-    let mut ours: Vec<[u8; 83]> = (0..100).map(|i| fake(1, i)).collect();
-    ours[0] = seed.vault_key_at(0, 0).pubkey;
+    // Real keys throughout: importing checks every one, as Scruple does.
+    let ours = seed.vault_pool(0, 100, &|_| {});
+    let theirs = MasterSeed::from_bytes([0x5a; 64]).vault_pool(0, 100, &|_| {});
     let vault = Vault::new(
         "Savings".into(),
         2,
@@ -835,7 +829,7 @@ fn imported_vaults_find_their_payments_and_keep_their_own_balance() {
             Cosigner {
                 role: CosignerRole::Phone,
                 label: "phone".into(),
-                pool: (0..100).map(|i| fake(2, i)).collect(),
+                pool: theirs,
                 reserve: vec![],
             },
         ],

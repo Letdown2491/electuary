@@ -21,6 +21,8 @@ rand_core = "0.6"
 # Pinned exactly, as Scruple pins it: key generation from a seed must give the same keys, or
 # restored wallets would find different addresses.
 sqisign-rs = "=0.6.1"
+# The curve check on cosigners' keys, as Scruple does it.
+sqisign-verify = "=0.6.1"
 zeroize = "1"
 hex = "0.4"
 

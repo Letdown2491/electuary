@@ -64,6 +64,45 @@ impl MasterSeed {
         keypair_from_seed(&self.vault_child_seed(account, index))
     }
 
+    /// Public keys `0..count` of vault `account`: a cosigner's pool. Runs SQIsign key generation
+    /// `count` times, spread over every core where threads exist (about 7 seconds for 500 keys
+    /// on one laptop core). `progress` is called with the number done so far.
+    pub fn vault_pool(
+        &self,
+        account: u32,
+        count: u32,
+        progress: &(dyn Fn(u32) + Sync),
+    ) -> Vec<[u8; PK_LEN]> {
+        let threads = if cfg!(target_arch = "wasm32") {
+            1
+        } else {
+            std::thread::available_parallelism().map_or(1, |n| n.get())
+        };
+        let threads = threads.clamp(1, count.max(1) as usize);
+        let done = std::sync::atomic::AtomicU32::new(0);
+        let one = |i: u32| {
+            let pk = self.vault_key_at(account, i).pubkey;
+            progress(done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+            pk
+        };
+        if threads == 1 {
+            return (0..count).map(one).collect();
+        }
+        let mut pool = vec![[0u8; PK_LEN]; count as usize];
+        let per = (count as usize).div_ceil(threads);
+        std::thread::scope(|s| {
+            for (n, chunk) in pool.chunks_mut(per).enumerate() {
+                let one = &one;
+                s.spawn(move || {
+                    for (j, slot) in chunk.iter_mut().enumerate() {
+                        *slot = one((n * per + j) as u32);
+                    }
+                });
+            }
+        });
+        pool
+    }
+
     /// The key pair at HD index `index`. This runs SQIsign key generation, which takes tens of
     /// milliseconds, so callers should cache public keys.
     pub fn key_at(&self, index: u32) -> KeyPair {

@@ -64,9 +64,18 @@ target/release/electuary-wallet watch
 
 A new wallet records a birthday, shown with its recovery phrase. Restoring with `--birthday <block>` starts near it instead of at the first block, using checkpoints built into each release; without it, nothing is missed, but the restore takes longer.
 
-Multisig vaults made in Scruple's wallet can be added with `electuary-wallet vault import <file>`, from the vault's `.scruple-vault.json` backup or a file holding its `xslms1:v:` message. `vault list`, `vault receive` and `vault history` then work like their single-key versions, `balance` shows each vault on its own line, and `vault export` prints a vault's backup again.
+A multisig vault needs several cosigners' signatures to spend, and works with Scruple's own wallets on desktop and Android. To make one, the wallet sends an invite and each cosigner replies with their keys:
 
-Spending from a vault takes signatures from several cosigners, and works with Scruple's own wallets on desktop and Android:
+```bash
+electuary-wallet vault create --name Savings --threshold 2 --cosigners 3   # prints the invite
+electuary-wallet vault join <invite>        # a cosigner joins, and saves a reply to send back
+electuary-wallet vault add <reply>          # add each reply; the last one finishes the vault
+electuary-wallet vault import <vault>       # each cosigner adds the finished vault
+```
+
+The invite is short enough for a QR code, which Scruple's phone app can scan. Replies and the finished vault hold hundreds of keys, so they travel as text files, which Scruple's desktop wallet takes by copy and paste. Everyone should check that their wallet shows the same security code before paying into the vault. A vault made in Scruple's wallet can be joined the same way, or added from its `.scruple-vault.json` backup with `vault import`. `vault list`, `vault receive` and `vault history` work like their single-key versions, `balance` shows each vault on its own line, and `vault export` prints a vault's backup again.
+
+Spending from a vault:
 
 ```bash
 electuary-wallet vault send <vault> <address> 1.5   # propose a payment and sign your part
@@ -88,7 +97,8 @@ The server listens on localhost only. To let other people's wallets use it, foll
 ### What this version leaves out
 
 - **Raw double-spend proofs.** The node only reports which transactions conflict, so wallets get an alert rather than a proof they can check. Fee bumps reach the stream only when they're submitted through the same server.
-- **Creating vaults.** The wallet can watch and spend from a vault made in Scruple's wallet, but setting one up still happens there.
+- **Key shares and paper-backup cosigners.** Scruple's desktop wallet can only join a vault by sending a single key, which makes a vault with one address that is used forever, so Electuary doesn't take them. Nor can it create a cosigner whose words are kept on paper; vaults with one still import and work.
+- **Pairing over the local network.** Scruple's wallets can pass replies over Wi-Fi; Electuary uses text and files instead.
 - **Fee bumps on vault payments.** Raising a vault payment's fee would need the cosigners to sign again, so `bump` works only for single-key payments.
 - **Animated QR codes.** A vault payment too big for one QR code goes out as text or a file instead.
 

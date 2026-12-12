@@ -22,14 +22,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::{Parser, Subcommand};
 use electuary_client::checkpoints::{new_wallet_birthday, release_checkpoints};
 use electuary_client::cosign::{self, Review};
+use electuary_client::pairing;
 use electuary_client::state::Spent;
 use electuary_client::state::{PendingTx, WalletState};
 use electuary_client::vault::backup_json;
-use electuary_client::{add_vault, parse_vault, Account, HistoryEntry};
 use electuary_client::{
     alert_concerns, build_bump, build_payment, match_batch, server, sync, Amount, BatchMatch,
     Error, Progress, Server, SyncOptions,
 };
+use electuary_client::{Account, HistoryEntry};
 use electuary_protocol::StreamMessage;
 use electuary_xsl::address::{format_address, parse_address};
 use electuary_xsl::keys::{phrase_from_entropy, MasterSeed};
@@ -146,6 +147,57 @@ enum Command {
 
 #[derive(Subcommand)]
 enum VaultCommand {
+    /// Start making a vault with other cosigners. Prints an invite to pass to each of them;
+    /// they join with `vault join` or Scruple's phone app, and you add their replies with
+    /// `vault add`.
+    Create {
+        /// The vault's name.
+        #[arg(long)]
+        name: String,
+        /// Signatures a payment needs.
+        #[arg(long)]
+        threshold: u8,
+        /// Cosigners, you included.
+        #[arg(long)]
+        cosigners: u8,
+        /// Your name, as the other cosigners will see it.
+        #[arg(long, default_value = "Electuary")]
+        label: String,
+        /// Addresses in the vault. Every cosigner derives this many keys.
+        #[arg(long, default_value_t = 500)]
+        pool: u16,
+    },
+    /// Add a cosigner's reply to a vault you're making. With the last one in, the vault is
+    /// finished and saved for you to send to every cosigner.
+    Add {
+        /// The reply: an xslms1:r: message, a file holding one, or - to read standard input.
+        reply: String,
+        /// Where to save the finished vault, or - for standard output.
+        #[arg(long, default_value = "vault.txt")]
+        out: PathBuf,
+    },
+    /// Join a vault another cosigner is making, from their invite. Saves your reply for you to
+    /// send back; then add the finished vault they send with `vault import`.
+    Join {
+        /// The invite: an xslms1:i: message, a file holding one, or - to read standard input.
+        invite: String,
+        /// Your name, as the other cosigners will see it.
+        #[arg(long, default_value = "Electuary")]
+        label: String,
+        /// Where to save your reply, or - for standard output.
+        #[arg(long, default_value = "vault-reply.txt")]
+        out: PathBuf,
+        /// Don't ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// List the vaults you're making and the invites you've joined, and show each invite again.
+    Setups,
+    /// Give up making a vault, or forget an invite you joined.
+    Abandon {
+        /// Its number in `vault setups`.
+        number: usize,
+    },
     /// Add a vault from a `.scruple-vault.json` backup or a file holding an `xslms1:v:`
     /// message, as Scruple's wallet exports them. Use - to read it from standard input.
     Import {
@@ -868,18 +920,203 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
                 std::fs::read_to_string(file)
                     .unwrap_or_else(|e| fail(format!("{}: {e}", file.display())))
             };
-            let vault = parse_vault(&text, network).unwrap_or_else(|e| fail(e));
             let rescan = s.contents.state.base() > 0;
             let seed = s.seed();
-            let v = add_vault(&mut s.contents.state, vault, &seed).unwrap_or_else(|e| fail(e));
+            let (v, joined) = pairing::import(&mut s.contents.state, &seed, network, &text)
+                .unwrap_or_else(|e| fail(e));
             s.save();
             out!("added {}", describe_vault(&s, v));
+            if joined {
+                out!("It holds your keys as you sent them, and matches the invite you joined.");
+            }
             out!("Check that every cosigner sees the same security code.");
-            if rescan {
+            if rescan && !joined {
                 out!("The vault may be older than this wallet, so the sync starts again from the first block.");
             }
             s.sync().await;
             print_balance(&s);
+        }
+        VaultCommand::Create {
+            name,
+            threshold,
+            cosigners,
+            label,
+            pool,
+        } => {
+            let seed = s.seed();
+            let new = pairing::NewVault {
+                name: name.clone(),
+                threshold: *threshold,
+                total: *cosigners,
+                label: label.clone(),
+                pool_size: *pool,
+            };
+            eprintln!("deriving your {pool} vault keys...");
+            let n = pairing::create(
+                &mut s.contents.state,
+                &seed,
+                network,
+                new,
+                &key_progress(u32::from(*pool)),
+                &mut OsRng,
+            )
+            .unwrap_or_else(|e| fail(e));
+            s.save();
+            let setup = &s.contents.state.setups[n];
+            out!(
+                "Making {:?}, {} of {}. Send this invite to the other {} cosigners:",
+                setup.invite.name,
+                setup.invite.threshold,
+                setup.invite.total,
+                setup.invite.total - 1
+            );
+            let msg = setup.invite.to_xslms(network).unwrap_or_else(|e| fail(e));
+            out!("\n{msg}\n");
+            print_qr(
+                &msg,
+                "Scan it with a cosigner's Scruple phone app, or pass on the text above.",
+            );
+            eprintln!("Each joins with `vault join`, or in Scruple's phone app. Add each reply with `vault add`.");
+        }
+        VaultCommand::Add { reply, out } => {
+            let text = read_arg(reply);
+            let seed = s.seed();
+            let added = pairing::add_reply(&mut s.contents.state, &seed, network, &text)
+                .unwrap_or_else(|e| fail(e));
+            match added {
+                pairing::Added::Waiting { setup, label } => {
+                    s.save();
+                    let st = &s.contents.state.setups[setup];
+                    out!(
+                        "{label:?} joined {:?}: {} of {} cosigners are in.",
+                        st.invite.name,
+                        st.replies.len(),
+                        st.invite.total
+                    );
+                }
+                pairing::Added::Done { vault, message } => {
+                    write_out(out, &message);
+                    s.save();
+                    out!("finished {}", describe_vault(&s, vault));
+                    if out.as_os_str() != "-" {
+                        out!(
+                            "Send {} to every cosigner. They add it with `vault import`, or paste it into Scruple's wallet.",
+                            out.display()
+                        );
+                    }
+                    out!("Check that every cosigner sees the same security code before anyone pays into it.");
+                }
+            }
+        }
+        VaultCommand::Join {
+            invite,
+            label,
+            out,
+            yes,
+        } => {
+            let invite =
+                pairing::parse_invite(&read_arg(invite), network).unwrap_or_else(|e| fail(e));
+            out!(
+                "{:?} invites you to {:?}: {} signatures of {} cosigners, {} addresses.",
+                invite.label,
+                invite.name,
+                invite.threshold,
+                invite.total,
+                invite.pool_size
+            );
+            if invite.callback.is_some() {
+                out!("It offers a local network address for the reply. Electuary doesn't use it: paste the reply into the creator's wallet instead.");
+            }
+            let state = &s.contents.state;
+            let again = state.joins.iter().any(|j| j.invite == invite);
+            if !again && pairing::account_in_use(state, invite.account) {
+                out!(
+                    "Warning: another of your vaults uses the same keys (account {}), so payments from the two could be linked on chain.",
+                    invite.account
+                );
+            }
+            if !again && invite.account == 0 {
+                out!("Note: vaults made in Scruple's desktop wallet start their keys at your wallet's own first key, so a payment from the vault's first address could be linked to one from your wallet's first address.");
+            }
+            if !again && !yes && !ask("Join it?") {
+                fail("not joined");
+            }
+            let seed = s.seed();
+            if !again {
+                eprintln!("deriving your {} vault keys...", invite.pool_size);
+            }
+            let msg = pairing::join(
+                &mut s.contents.state,
+                &seed,
+                network,
+                &invite,
+                label.clone(),
+                &key_progress(u32::from(invite.pool_size)),
+                &mut OsRng,
+            )
+            .unwrap_or_else(|e| fail(e));
+            write_out(out, &msg);
+            s.save();
+            if out.as_os_str() != "-" {
+                out!(
+                    "Send {} to {:?}. In Scruple's wallet they paste its contents where it asks for a reply.",
+                    out.display(),
+                    invite.label
+                );
+            }
+            out!("Then add the finished vault they send with `vault import`.");
+        }
+        VaultCommand::Setups => {
+            let state = &s.contents.state;
+            if state.setups.is_empty() && state.joins.is_empty() {
+                out!("none; start one with `vault create`, or join one with `vault join`");
+            }
+            let mut n = 0;
+            for st in &state.setups {
+                n += 1;
+                let names: Vec<String> = st
+                    .replies
+                    .iter()
+                    .map(|r| format!("{:?}", r.label))
+                    .collect();
+                out!(
+                    "{n}. making {:?}, {} of {}: {} of {} in ({})",
+                    st.invite.name,
+                    st.invite.threshold,
+                    st.invite.total,
+                    st.replies.len(),
+                    st.invite.total,
+                    names.join(", ")
+                );
+                out!(
+                    "   invite: {}",
+                    st.invite.to_xslms(network).unwrap_or_else(|e| fail(e))
+                );
+            }
+            for j in &state.joins {
+                n += 1;
+                out!(
+                    "{n}. joined {:?} from {:?}, waiting for the finished vault",
+                    j.invite.name,
+                    j.invite.label
+                );
+            }
+        }
+        VaultCommand::Abandon { number } => {
+            let state = &mut s.contents.state;
+            let setups = state.setups.len();
+            match number.checked_sub(1) {
+                Some(i) if i < setups => {
+                    let st = state.setups.remove(i);
+                    out!("stopped making {:?}", st.invite.name);
+                }
+                Some(i) if i - setups < state.joins.len() => {
+                    let j = state.joins.remove(i - setups);
+                    out!("forgot the invite to {:?}", j.invite.name);
+                }
+                _ => fail("no such setup; see `vault setups`"),
+            }
+            s.save();
         }
         VaultCommand::List { offline } => {
             if !offline {
@@ -1232,28 +1469,83 @@ fn show_payment(s: &Session, payment: &PartialTx, file: Option<&std::path::Path>
         eprintln!("saved to {}", path.display());
     }
     out!("\n{msg}\n");
-    if std::io::stderr().is_terminal() {
-        match qrcode::QrCode::with_error_correction_level(&msg, qrcode::EcLevel::L) {
-            Ok(code) => {
-                // Light modules drawn solid, for the usual dark terminal.
-                let art = code
-                    .render::<qrcode::render::unicode::Dense1x2>()
-                    .dark_color(qrcode::render::unicode::Dense1x2::Light)
-                    .light_color(qrcode::render::unicode::Dense1x2::Dark)
-                    .quiet_zone(true)
-                    .build();
-                eprintln!("{art}");
-                eprintln!("Scan it with a cosigner's Scruple wallet, or pass on the text above.");
-            }
-            Err(_) => {
-                eprintln!("too big for one QR code: pass on the text above, or save it with --out")
-            }
-        }
-    }
+    print_qr(
+        &msg,
+        "Scan it with a cosigner's Scruple wallet, or pass on the text above.",
+    );
     if !review.is_some_and(|r| r.progress.iter().all(|p| p.done())) {
         eprintln!(
             "Pass it to another cosigner to sign with `vault sign`, or in their Scruple wallet."
         );
+    }
+}
+
+/// A message given on the command line: the text itself, a file holding it, or - for standard
+/// input.
+fn read_arg(arg: &str) -> String {
+    if arg == "-" {
+        let mut t = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut t).unwrap_or_else(|e| fail(e));
+        t
+    } else if std::path::Path::new(arg).is_file() {
+        std::fs::read_to_string(arg).unwrap_or_else(|e| fail(format!("{arg}: {e}")))
+    } else {
+        arg.to_string()
+    }
+}
+
+/// Write a message to `path`, or standard output for -. An existing file is only replaced by
+/// the same message, so nothing else gets overwritten.
+fn write_out(path: &std::path::Path, msg: &str) {
+    if path.as_os_str() == "-" {
+        out!("{msg}");
+        return;
+    }
+    if let Ok(old) = std::fs::read_to_string(path) {
+        if old.trim() != msg {
+            fail(format!(
+                "{} already exists; choose another file with --out",
+                path.display()
+            ));
+        }
+    }
+    std::fs::write(path, format!("{msg}\n"))
+        .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+}
+
+/// Report key derivation on a terminal.
+fn key_progress(total: u32) -> impl Fn(u32) + Sync {
+    let show = std::io::stderr().is_terminal();
+    move |done| {
+        if show && (done % 25 == 0 || done == total) {
+            eprint!("\r{done}/{total}");
+            if done == total {
+                eprintln!();
+            }
+        }
+    }
+}
+
+/// Draw `msg` as a QR code on the terminal, if it fits in one.
+fn print_qr(msg: &str, hint: &str) {
+    if !std::io::stderr().is_terminal() {
+        return;
+    }
+    match qrcode::QrCode::with_error_correction_level(msg, qrcode::EcLevel::L) {
+        Ok(code) => {
+            // Light modules drawn solid, for the usual dark terminal.
+            let art = code
+                .render::<qrcode::render::unicode::Dense1x2>()
+                .dark_color(qrcode::render::unicode::Dense1x2::Light)
+                .light_color(qrcode::render::unicode::Dense1x2::Dark)
+                .quiet_zone(true)
+                .build();
+            eprintln!("{art}");
+            eprintln!("{hint}");
+        }
+        Err(_) => {
+            eprintln!("too big for one QR code: pass on the text above, or save it with --out")
+        }
     }
 }
 

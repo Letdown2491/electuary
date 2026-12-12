@@ -14,6 +14,7 @@ pub mod check;
 pub mod codec;
 pub mod filter;
 pub mod keys;
+pub mod pairing;
 pub mod params;
 pub mod partial;
 pub mod pow;

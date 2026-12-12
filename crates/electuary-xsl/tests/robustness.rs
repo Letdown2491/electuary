@@ -237,3 +237,52 @@ fn payment_messages_survive_damage() {
         }
     }
 }
+
+#[test]
+fn invites_and_replies_survive_damage() {
+    use electuary_xsl::pairing::{Invite, Response};
+    use electuary_xsl::vault::{unwrap, wrap};
+
+    let invite = Invite {
+        session: [3; 8],
+        threshold: 2,
+        total: 3,
+        name: "Savings".into(),
+        role: CosignerRole::Desktop,
+        label: "pc".into(),
+        key0: [1; PK_LEN],
+        callback: Some("http://10.0.0.2:18334/pair".into()),
+        account: 4,
+        pool_size: 3,
+    };
+    let reply = Response {
+        session: [3; 8],
+        role: CosignerRole::Phone,
+        label: "phone".into(),
+        pool: vec![[2; PK_LEN], [5; PK_LEN], [6; PK_LEN]],
+        pop: [9; SIG_LEN],
+    };
+    let invite_msg = invite.to_xslms(Network::Testnet).unwrap();
+    let reply_msg = reply.to_xslms(Network::Testnet).unwrap();
+
+    // Damaged bodies with a correct check reach the decoders; whatever they accept must encode
+    // back to the same message.
+    for m in mutations(&unwrap(&invite_msg, b'i').unwrap(), 5_000, 13) {
+        let msg = wrap(b'i', m);
+        if let Ok((net, decoded)) = Invite::from_xslms(&msg) {
+            assert_eq!(decoded.to_xslms(net).unwrap(), msg);
+        }
+    }
+    for m in mutations(&unwrap(&reply_msg, b'r').unwrap(), 5_000, 14) {
+        let msg = wrap(b'r', m);
+        if let Ok((net, decoded)) = Response::from_xslms(&msg) {
+            assert_eq!(decoded.to_xslms(net).unwrap(), msg);
+        }
+    }
+    for m in mutations(reply_msg.as_bytes(), 2_000, 15) {
+        if let Ok(s) = std::str::from_utf8(&m) {
+            let _ = Response::from_xslms(s);
+            let _ = Invite::from_xslms(s);
+        }
+    }
+}

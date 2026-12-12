@@ -367,6 +367,7 @@ dependencies = [
  "rand_chacha",
  "rand_core",
  "sqisign-rs",
+ "sqisign-verify",
  "zeroize",
 ]
 

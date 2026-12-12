@@ -21,8 +21,8 @@ pub const MAX_LABEL_BYTES: usize = 32;
 const QR_TAG_DOMAIN: &[u8] = b"scruple-ms-qr-v1";
 const FINGERPRINT_DOMAIN: &[u8] = b"scruple-ms-fingerprint-v1";
 const BACKUP_DOMAIN: &[u8] = b"scruple-vault-backup-v1";
-const XSLMS_VERSION: u8 = 1;
-const XSLMS_VERSION_POOL: u8 = 2;
+pub(crate) const XSLMS_VERSION: u8 = 1;
+pub(crate) const XSLMS_VERSION_POOL: u8 = 2;
 
 /// What kind of device holds a cosigner's key. Shown to users; it changes nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +107,8 @@ pub struct Vault {
     pub cosigners: Vec<Cosigner>,
 }
 
-fn check_label(label: &str) -> Result<(), String> {
+/// Check a vault or cosigner label as Scruple does: at most 32 bytes, no control characters.
+pub fn check_label(label: &str) -> Result<(), String> {
     if label.len() > MAX_LABEL_BYTES {
         return Err(format!(
             "label {label:?} is longer than {MAX_LABEL_BYTES} bytes"
@@ -268,6 +269,11 @@ impl Vault {
 
     /// Decode an `xslms1:v:` message, checking its integrity tag.
     pub fn from_xslms(message: &str) -> Result<(Network, Self), String> {
+        Self::from_xslms_session(message).map(|(network, _, vault)| (network, vault))
+    }
+
+    /// Decode an `xslms1:v:` message, also returning the session id of the setup that made it.
+    pub fn from_xslms_session(message: &str) -> Result<(Network, [u8; 8], Self), String> {
         let body = unwrap(message.trim(), b'v')?;
         let mut r = Bytes(&body);
         let version = r.u8()?;
@@ -275,7 +281,7 @@ impl Vault {
             return Err(format!("unsupported vault message version {version}"));
         }
         let network = network_from_wire(r.u8()?)?;
-        r.take(8)?; // session id
+        let session: [u8; 8] = r.take(8)?.try_into().expect("8 bytes");
         let threshold = r.u8()?;
         let n = r.u8()?;
         if n == 0 || usize::from(n) > MAX_MULTISIG_KEYS {
@@ -324,7 +330,30 @@ impl Vault {
         if cosigners.windows(2).any(|w| w[0].pool[0] >= w[1].pool[0]) {
             return Err("the vault message's cosigners aren't sorted".into());
         }
-        Ok((network, Self::new(name, threshold, account, cosigners)?))
+        Ok((
+            network,
+            session,
+            Self::new(name, threshold, account, cosigners)?,
+        ))
+    }
+
+    /// Check that every key in the vault, reserves included, is a genuine SQIsign key, as
+    /// Scruple does before it saves a vault. Takes about a millisecond a key.
+    pub fn check_keys(&self) -> Result<(), String> {
+        for c in &self.cosigners {
+            if !c
+                .pool
+                .iter()
+                .chain(&c.reserve)
+                .all(crate::check::valid_pubkey)
+            {
+                return Err(format!(
+                    "cosigner {:?} has a key that isn't a real SQIsign key",
+                    c.label
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -347,29 +376,48 @@ pub fn network_from_wire(v: u8) -> Result<Network, String> {
     })
 }
 
-fn write_label(out: &mut Vec<u8>, label: &str) {
+pub(crate) fn write_label(out: &mut Vec<u8>, label: &str) {
     out.push(label.len() as u8);
     out.extend_from_slice(label.as_bytes());
 }
 
-struct Bytes<'a>(&'a [u8]);
+pub(crate) struct Bytes<'a>(pub(crate) &'a [u8]);
 
 impl Bytes<'_> {
-    fn take(&mut self, n: usize) -> Result<&[u8], String> {
+    pub(crate) fn take(&mut self, n: usize) -> Result<&[u8], String> {
         if self.0.len() < n {
-            return Err("the vault message is cut short".into());
+            return Err("the message is cut short".into());
         }
         let (head, rest) = self.0.split_at(n);
         self.0 = rest;
         Ok(head)
     }
 
-    fn u8(&mut self) -> Result<u8, String> {
+    pub(crate) fn u8(&mut self) -> Result<u8, String> {
         Ok(self.take(1)?[0])
     }
 
-    fn label(&mut self) -> Result<String, String> {
+    pub(crate) fn u16(&mut self) -> Result<u16, String> {
+        Ok(u16::from_le_bytes(
+            self.take(2)?.try_into().expect("2 bytes"),
+        ))
+    }
+
+    pub(crate) fn u32(&mut self) -> Result<u32, String> {
+        Ok(u32::from_le_bytes(
+            self.take(4)?.try_into().expect("4 bytes"),
+        ))
+    }
+
+    pub(crate) fn key(&mut self) -> Result<[u8; PK_LEN], String> {
+        Ok(self.take(PK_LEN)?.try_into().expect("PK_LEN bytes"))
+    }
+
+    pub(crate) fn label(&mut self) -> Result<String, String> {
         let n = usize::from(self.u8()?);
+        if n > MAX_LABEL_BYTES {
+            return Err(format!("a label is longer than {MAX_LABEL_BYTES} bytes"));
+        }
         let s = std::str::from_utf8(self.take(n)?)
             .map_err(|_| "a label isn't valid UTF-8".to_string())?
             .to_string();

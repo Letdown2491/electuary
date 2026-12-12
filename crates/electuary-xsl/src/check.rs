@@ -35,6 +35,50 @@ pub fn verify_signature(pubkey: &[u8; PK_LEN], msg: &[u8], sig: &[u8; SIG_LEN]) 
     pk.verify_compressed(msg, &sig).is_ok()
 }
 
+/// Whether `pubkey` is a genuine SQIsign Level 1 key: a supersingular curve with a canonical hint
+/// and a full `2^f` torsion basis, as Scruple's `validate_public_key_curve` checks. Parsing alone
+/// accepts almost any bytes, so a cosigner could otherwise slip junk into a vault's key pools.
+pub fn valid_pubkey(pubkey: &[u8; PK_LEN]) -> bool {
+    use sqisign_verify::ec::basis::{ec_curve_to_basis_2f_from_hint, ec_curve_to_basis_2f_to_hint};
+    use sqisign_verify::ec::point::ec_dbl_iter;
+    use sqisign_verify::ec::EcCurve;
+    use sqisign_verify::precomp::EXTRA_TORSION;
+    use sqisign_verify::sqisign::{level1, public_key_from_bytes};
+
+    let params = level1();
+    let Some(pk) = public_key_from_bytes::<Level1>(&params, pubkey) else {
+        return false;
+    };
+    if !EcCurve::<Level1>::verify_a(&pk.curve.a) {
+        return false;
+    }
+    let f = params.challenge_bits + EXTRA_TORSION;
+    if bool::from(pk.curve.a.ct_is_zero()) {
+        return pk.hint_pk == 0;
+    }
+    // Scruple refuses a zero point hint on A != 0, so crafted curves can't start a long search,
+    // and checks the square bit against A.
+    let hint_a = pk.hint_pk & 1 == 1;
+    if pk.hint_pk >> 1 == 0 || hint_a != bool::from(pk.curve.a.is_square()) {
+        return false;
+    }
+    let mut curve = pk.curve.clone();
+    let Some(basis) = ec_curve_to_basis_2f_from_hint(&mut curve, f, pk.hint_pk) else {
+        return false;
+    };
+    let steps = (f - 1) as usize;
+    let p_half = ec_dbl_iter(&basis.p, steps, &mut curve);
+    let q_half = ec_dbl_iter(&basis.q, steps, &mut curve);
+    if !bool::from(p_half.is_two_torsion(&curve))
+        || !bool::from(q_half.is_two_torsion(&curve))
+        || bool::from(p_half.ct_equal(&q_half))
+    {
+        return false;
+    }
+    let mut canonical = pk.curve.clone();
+    matches!(ec_curve_to_basis_2f_to_hint(&mut canonical, f, 0), Some((_, hint)) if hint == pk.hint_pk)
+}
+
 fn supported(version: u8) -> bool {
     version == ADDR_VERSION_V1 || version == ADDR_VERSION_V2
 }
