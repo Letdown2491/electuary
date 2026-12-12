@@ -201,8 +201,7 @@ a:hover { color: var(--color-accent-text); }
 .board th:last-child, .board td:last-child { padding-right: 0; }
 .board__host { font-weight: 800; font-size: var(--text-md); }
 .board__operator { display: block; color: var(--color-muted); }
-.board__npub { display: block; min-height: 24px; padding: 12px 0; margin: -12px 0; border: 0; background: none; font: inherit; color: var(--color-muted); text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; overflow-wrap: anywhere; cursor: pointer; }
-span.board__npub { text-decoration: none; cursor: auto; }
+.board__npub { margin: -12px 0 -12px var(--space-xs); padding: 12px 0; min-height: 24px; border: 0; background: none; font: inherit; font-size: var(--text-sm); color: var(--color-muted); text-decoration: underline dotted; text-underline-offset: 3px; cursor: pointer; }
 .board__npub:hover { color: var(--color-ink-2); }
 .board__npub:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
 .board__fig { font-weight: 800; font-size: var(--text-xl); color: var(--color-accent-2); }

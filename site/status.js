@@ -131,21 +131,22 @@
 
   // Who runs it: the NIP-05 address if listed (`_@domain` shown as the domain), else the name.
   const who = (s) => (s.nip05 ? s.nip05.replace(/^_@/, '') : s.operator);
-  const shortNpub = (npub) => npub.slice(0, 9) + '…' + npub.slice(-4);
 
   function row(r) {
     const tr = el('tr');
     const name = el('td', 'board__server');
     name.append(el('span', 'board__host', label(r.server)));
-    if (who(r.server)) name.append(el('span', 'board__operator', who(r.server)));
-    if (r.server.npub && navigator.clipboard) {
-      const btn = el('button', 'board__npub', shortNpub(r.server.npub));
-      btn.type = 'button';
-      btn.dataset.copy = r.server.npub;
-      btn.setAttribute('aria-label', 'Copy the operator’s Nostr key, ' + shortNpub(r.server.npub));
-      name.append(btn);
-    } else if (r.server.npub) {
-      name.append(el('span', 'board__npub', r.server.npub));
+    // One line under the host: who runs it, plus a button that copies their npub.
+    if (who(r.server)) {
+      const op = el('span', 'board__operator', who(r.server));
+      if (r.server.npub && navigator.clipboard) {
+        const btn = el('button', 'board__npub', 'Copy npub');
+        btn.type = 'button';
+        btn.dataset.copy = r.server.npub;
+        btn.setAttribute('aria-label', 'Copy ' + who(r.server) + '’s Nostr key');
+        op.append(' ', btn);
+      }
+      name.append(op);
     }
     tr.append(name);
     tr.append(el('td', 'board__state is-' + r.state.replace(' ', '-'), stateText[r.state] || r.state));
