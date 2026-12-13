@@ -4,17 +4,18 @@
 //! test per process, so the peak memory it reports belongs to that test alone.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use electuary_client::checkpoints::release_checkpoints;
-use electuary_client::state::WalletTx;
+use electuary_client::state::{KeyEntry, WalletTx};
 use electuary_client::{
     build_payment, server, sync, Amount, Error, Progress, Server, SyncOptions, WalletState,
 };
 use electuary_xsl::address::Address;
 use electuary_xsl::keys::MasterSeed;
 use electuary_xsl::params::Network;
-use electuary_xsl::types::{Output, Transaction, ADDR_VERSION_V1};
+use electuary_xsl::types::{Block, Output, Transaction, TxAuth, ADDR_VERSION_V1};
 use rand_core::{OsRng, RngCore};
 
 const USAGE: &str = "usage: phone-benchmark <test> [--server URL]
@@ -23,6 +24,7 @@ const USAGE: &str = "usage: phone-benchmark <test> [--server URL]
   sign           build and sign 20 payments
   restore-new    first sync of a wallet born after the newest checkpoint
   restore-full   first sync from the first block
+  restore-busy   first sync of a wallet with a long history, borrowed from public addresses
   catch-up       sync after a day (288 blocks) away
   blocks         download 50 random blocks";
 
@@ -164,9 +166,7 @@ fn sign() {
     let mut state = WalletState::new(Network::Mainnet);
     for index in 0..42 {
         let pubkey = seed.key_at(index).pubkey;
-        state
-            .keys
-            .push(electuary_client::state::KeyEntry { index, pubkey });
+        state.keys.push(KeyEntry { index, pubkey });
     }
     // A made-up mining reward, so there's a coin to spend.
     let paid = Transaction {
@@ -202,6 +202,29 @@ fn sign() {
     print_times("sign a one-coin payment", times);
 }
 
+/// The public keys that spend most often in 60 blocks spread over the chain: up to 20, busiest
+/// first. A wallet that holds them finds real blocks to download, without needing any coins.
+fn busy_keys(state: &WalletState, http: &Http) -> Vec<KeyEntry> {
+    let mut spends: HashMap<_, u32> = HashMap::new();
+    for i in 0..60 {
+        let hash = &state.block_hashes[i * state.block_hashes.len() / 60];
+        let raw = pollster::block_on(server::block(http, hash)).unwrap_or_else(|e| panic!("{e}"));
+        let block = Block::from_bytes(&raw).expect("the server sends valid blocks");
+        for auth in block.transactions.iter().flat_map(|t| &t.auth) {
+            if let TxAuth::SingleSig { pubkey, .. } = auth {
+                *spends.entry(*pubkey).or_default() += 1;
+            }
+        }
+    }
+    let mut keys: Vec<_> = spends.into_iter().collect();
+    keys.sort_by_key(|(pubkey, n)| (std::cmp::Reverse(*n), *pubkey));
+    keys.into_iter()
+        .take(20)
+        .zip(0..)
+        .map(|((pubkey, _), index)| KeyEntry { index, pubkey })
+        .collect()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let url = args
@@ -233,6 +256,26 @@ fn main() {
             timed_sync("restore, first block", &mut state, &new_seed(), &http);
             let saved = serde_json::to_vec(&state).expect("the state is plain data");
             println!("  saved wallet: {:.1} KB", saved.len() as f64 / 1e3);
+        }
+        Some("restore-busy") => {
+            let seed = new_seed();
+            timed_sync("(setting up)", &mut state, &seed, &http);
+            let mut busy = WalletState::new(Network::Mainnet);
+            busy.keys = busy_keys(&state, &http);
+            timed_sync("restore, long history", &mut busy, &seed, &Http::new(url));
+            println!("  {} transactions", busy.txs.len());
+            print_times(
+                "  work out the balance",
+                (0..5)
+                    .map(|_| {
+                        time(|| {
+                            std::hint::black_box(
+                                busy.balance().expect("the history is consistent"),
+                            );
+                        })
+                    })
+                    .collect(),
+            );
         }
         Some("catch-up") => {
             let seed = new_seed();
