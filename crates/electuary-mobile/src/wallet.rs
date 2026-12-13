@@ -19,6 +19,7 @@ use futures_util::future::join_all;
 use rand_core::{OsRng, RngCore};
 use zeroize::Zeroizing;
 
+use crate::vault::PaidTo;
 use crate::{failed, Network, ProgressListener, Remote, Server, ServerError, WalletError};
 
 /// Which of a wallet's balances to look at.
@@ -55,6 +56,11 @@ pub struct HistoryEntry {
     pub time: Option<u64>,
     /// Change in the balance, in grains. Negative for payments out, fee included.
     pub net: i64,
+    /// The fee in grains, if this account paid all of it.
+    pub fee: Option<u64>,
+    /// For a payment out, everyone else it paid: empty if the account only paid itself. For a
+    /// payment in, the account's own addresses that were paid.
+    pub paid: Vec<PaidTo>,
     /// Whether it's a mining reward.
     pub coinbase: bool,
 }
@@ -630,6 +636,15 @@ impl Wallet {
                     height: e.height,
                     time: e.time,
                     net: e.net.try_into().map_err(failed)?,
+                    fee: e.fee,
+                    paid: e
+                        .paid
+                        .iter()
+                        .map(|o| PaidTo {
+                            address: format_address(self.network, o.addr_version, &o.addr_hash),
+                            amount: o.amount,
+                        })
+                        .collect(),
                     coinbase: e.coinbase,
                 })
             })

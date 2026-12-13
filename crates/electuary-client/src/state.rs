@@ -517,7 +517,14 @@ impl WalletState {
                 .filter(|o| by_addr.contains_key(&o.addr_hash))
                 .map(|o| o.amount)
                 .sum();
-            let spent: u64 = tx.inputs.iter().filter_map(|i| values.get(i)).sum();
+            let coins: Vec<u64> = tx
+                .inputs
+                .iter()
+                .filter_map(|i| values.get(i).copied())
+                .collect();
+            let spent: u64 = coins.iter().sum();
+            let total: u64 = tx.outputs.iter().map(|o| o.amount).sum();
+            let paid_all = !tx.inputs.is_empty() && coins.len() == tx.inputs.len();
             if let Some(b) = block {
                 for (i, o) in tx.outputs.iter().enumerate() {
                     if by_addr.contains_key(&o.addr_hash) {
@@ -539,6 +546,13 @@ impl WalletState {
                 time: block.and_then(|b| b.time),
                 txid: tx.txid(),
                 net: received as i128 - spent as i128,
+                fee: spent.checked_sub(total).filter(|_| paid_all),
+                paid: tx
+                    .outputs
+                    .iter()
+                    .filter(|o| by_addr.contains_key(&o.addr_hash) == (spent == 0))
+                    .cloned()
+                    .collect(),
                 coinbase: tx.is_coinbase(),
             })
         };
@@ -658,6 +672,11 @@ pub struct HistoryEntry {
     pub txid: Hash32,
     /// Change in the wallet's balance, in grains (negative for sends, fee included).
     pub net: i128,
+    /// The fee in grains, if this account paid all of it.
+    pub fee: Option<u64>,
+    /// For a payment out, everyone else it paid: empty if the account only paid itself. For a
+    /// payment in, the account's own outputs.
+    pub paid: Vec<Output>,
     /// Whether it's a coinbase.
     pub coinbase: bool,
 }

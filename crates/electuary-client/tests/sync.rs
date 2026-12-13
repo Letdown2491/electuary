@@ -709,6 +709,13 @@ fn fee_bumps_keep_the_payment_and_pay_more() {
         sent_at: 0,
     });
 
+    // History shows who was paid and what it cost, without the change.
+    let (mined, sent) = (&state.history()[0], &state.history()[1]);
+    assert_eq!((mined.fee, mined.paid[0].amount), (None, BLOCK_REWARD));
+    assert_eq!((sent.fee, sent.paid.len()), (Some(pay.fee), 1));
+    assert_eq!(sent.paid[0].addr_hash, STRANGER);
+    assert_eq!(sent.net, -30_000_000 - i128::from(pay.fee));
+
     let fb = electuary_client::build_bump(&state, &seed, &pay.tx.txid(), 4, &mut rng).unwrap();
     let new = &fb.bump.tx;
     let size = new.to_bytes().len() as u64;
