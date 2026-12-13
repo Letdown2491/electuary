@@ -64,7 +64,7 @@ struct Args {
     #[arg(long, env = "ELECTUARY_REQUESTS_PER_SEC", default_value_t = 50.0)]
     requests_per_sec: f64,
     /// Block downloads a second per client, after a burst of ten times as many.
-    #[arg(long, env = "ELECTUARY_BLOCKS_PER_SEC", default_value_t = 10.0)]
+    #[arg(long, env = "ELECTUARY_BLOCKS_PER_SEC", default_value_t = 50.0)]
     blocks_per_sec: f64,
     /// Seconds between transaction submissions per client, after a burst of 10.
     #[arg(long, env = "ELECTUARY_SECONDS_PER_SUBMISSION", default_value_t = 5.0)]

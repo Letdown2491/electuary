@@ -143,7 +143,7 @@ Each wallet is counted by its IP address, or by its /64 for IPv6. Addresses are 
 | What | Limit per wallet | Option |
 | --- | --- | --- |
 | Status, headers, filters, pages and mempool | Bursts of 300, then 50 a second | `--requests-per-sec` |
-| Block downloads | Bursts of 100, then 10 a second | `--blocks-per-sec` |
+| Block downloads | Bursts of 500, then 50 a second | `--blocks-per-sec` |
 | Transactions and fee bumps | Bursts of 10, then one every 5 seconds | `--seconds-per-submission` |
 | Live streams | 4 at once | `--max-streams-per-ip` |
 

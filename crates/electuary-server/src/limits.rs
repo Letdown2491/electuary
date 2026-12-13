@@ -50,8 +50,8 @@ impl Default for Config {
                 per_sec: 50.0,
             },
             blocks: Rate {
-                burst: 100.0,
-                per_sec: 10.0,
+                burst: 500.0,
+                per_sec: 50.0,
             },
             submit: Rate {
                 burst: 10.0,

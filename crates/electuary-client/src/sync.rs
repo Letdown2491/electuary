@@ -29,8 +29,8 @@ pub const REORG_WINDOW: u64 = 100;
 
 /// The most requests a sync has open at once. Nearly all the time a download takes is the round
 /// trip, so a few at a time is far quicker than one by one. It's below the 10 blocks a second
-/// that servers allow each client by default, so when a server says to slow down and every
-/// request pauses for a second, they can all go through afterwards.
+/// that servers up to 0.2.0 allow each client (later ones allow 50), so when a server says to
+/// slow down and every request pauses for a second, they can all go through afterwards.
 pub const MAX_REQUESTS: usize = 8;
 
 /// Settings for one sync.
