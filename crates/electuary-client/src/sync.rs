@@ -757,12 +757,16 @@ async fn download_blocks<S: Server>(
     progress(Progress::Blocks { done: 0, total });
     // Built once: keys are only derived between downloads, and a vault can have 20,000 addresses.
     let ours = state.all_owned();
-    let mut downloads = stream::iter(picked)
+    // Collected before any is polled: a closure kept in the stream would stop the sync from being
+    // `Send`, and apps with threads need it to be.
+    let requests: Vec<_> = picked
+        .into_iter()
         .map(|(height, real, hash, server)| async move {
             let block = download_verified(&[server], &hash, height).await?;
             Ok::<_, Error>((height, real, block))
         })
-        .buffer_unordered(MAX_REQUESTS);
+        .collect();
+    let mut downloads = stream::iter(requests).buffer_unordered(MAX_REQUESTS);
     let mut done = 0;
     while let Some((height, real, block)) = downloads.try_next().await? {
         if Some(block_filter(&block).as_slice()) != state.filter_at(height) {

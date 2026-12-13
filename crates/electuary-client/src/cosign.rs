@@ -628,6 +628,26 @@ pub fn cosigner_of(vault: &Vault, index: u32, pubkey: &[u8; PK_LEN]) -> Option<u
         .position(|c| c.pool.get(index as usize) == Some(pubkey))
 }
 
+/// The cosigners, by position, who have signed for every one of the vault's addresses in a
+/// payment.
+pub fn signers(state: &WalletState, review: &Review) -> Vec<usize> {
+    let vault = &state.vaults[review.vault].vault;
+    let owned = state.owned(Account::Vault(review.vault));
+    (0..vault.cosigners.len())
+        .filter(|&c| {
+            review
+                .progress
+                .iter()
+                .filter_map(|p| Some((p, *owned.get(&p.addr_hash)?)))
+                .all(|(p, index)| {
+                    p.signed
+                        .iter()
+                        .any(|pk| cosigner_of(vault, index, pk) == Some(c))
+                })
+        })
+        .collect()
+}
+
 /// Fees above this many grains a byte get a warning: the minimum is 1.
 const HIGH_FEE_RATE: u64 = 20;
 

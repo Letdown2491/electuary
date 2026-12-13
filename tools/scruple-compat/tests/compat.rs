@@ -679,7 +679,10 @@ fn vault_setup_matches_scruple() {
         &ours,
         net,
         &invite,
-        "laptop".into(),
+        pairing::Me {
+            role: CosignerRole::Desktop,
+            label: "laptop".into(),
+        },
         &|_| {},
         &mut rng,
     )
@@ -767,7 +770,10 @@ fn vault_setup_matches_scruple() {
         name: "Shop".into(),
         threshold: 2,
         total: 2,
-        label: "till".into(),
+        me: pairing::Me {
+            role: CosignerRole::Phone,
+            label: "till".into(),
+        },
         pool_size,
     };
     let s = pairing::create(&mut state, &creator, net, new, &|_| {}, &mut rng).unwrap();

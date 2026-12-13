@@ -37,6 +37,7 @@ use electuary_xsl::keys::{phrase_from_entropy, MasterSeed};
 use electuary_xsl::params::{Network, GRAINS_PER_XSL};
 use electuary_xsl::partial::PartialTx;
 use electuary_xsl::types::{OutPoint, Transaction};
+use electuary_xsl::vault::CosignerRole;
 use rand_core::{OsRng, RngCore};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -908,6 +909,14 @@ fn describe_vault(s: &Session, v: usize) -> String {
     )
 }
 
+/// This wallet as a cosigner called `label`.
+fn desktop(label: &str) -> pairing::Me {
+    pairing::Me {
+        role: CosignerRole::Desktop,
+        label: label.to_string(),
+    }
+}
+
 async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
     let mut s = Session::open(cli, network);
     match command {
@@ -941,7 +950,7 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
                 name: name.clone(),
                 threshold: *threshold,
                 total: *cosigners,
-                label: label.clone(),
+                me: desktop(label),
                 pool_size: *pool,
             };
             eprintln!("deriving your {pool} vault keys...");
@@ -1043,7 +1052,7 @@ async fn vault_command(cli: &Cli, network: Network, command: &VaultCommand) {
                 &seed,
                 network,
                 &invite,
-                label.clone(),
+                desktop(label),
                 &key_progress(u32::from(invite.pool_size)),
                 &mut OsRng,
             )
@@ -1377,21 +1386,8 @@ fn read_payments(s: &Session, args: &[String]) -> PartialTx {
 fn print_signers(s: &Session, review: &Review, indent: &str) {
     let state = &s.contents.state;
     let vault = &state.vaults[review.vault].vault;
-    let owned = state.owned(Account::Vault(review.vault));
-    let vault_addrs: Vec<_> = review
-        .progress
-        .iter()
-        .filter(|p| owned.contains_key(&p.addr_hash))
-        .collect();
-    let signed_all = |c: usize| {
-        vault_addrs.iter().all(|p| {
-            p.signed
-                .iter()
-                .any(|pk| cosign::cosigner_of(vault, owned[&p.addr_hash], pk) == Some(c))
-        })
-    };
-    let names: Vec<&str> = (0..vault.cosigners.len())
-        .filter(|&c| signed_all(c))
+    let names: Vec<&str> = cosign::signers(state, review)
+        .into_iter()
         .map(|c| vault.cosigners[c].label.as_str())
         .collect();
     let done = review.progress.iter().all(|p| p.done());

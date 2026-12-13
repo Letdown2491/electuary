@@ -113,6 +113,15 @@ pub fn account_in_use(state: &WalletState, account: u32) -> bool {
     accounts_in_use(state).contains(&account)
 }
 
+/// This wallet as a cosigner, the way the others will see it.
+#[derive(Debug, Clone)]
+pub struct Me {
+    /// The kind of device the wallet runs on.
+    pub role: CosignerRole,
+    /// Its name, such as "Sam's phone".
+    pub label: String,
+}
+
 /// What to make: the vault's shape and this wallet's part in it.
 pub struct NewVault {
     /// The vault's name.
@@ -121,8 +130,8 @@ pub struct NewVault {
     pub threshold: u8,
     /// Cosigners it has, this wallet included.
     pub total: u8,
-    /// This wallet's name as a cosigner.
-    pub label: String,
+    /// This wallet as a cosigner.
+    pub me: Me,
     /// Keys in each cosigner's pool: the vault's number of addresses.
     pub pool_size: u16,
 }
@@ -156,8 +165,8 @@ pub fn create(
         threshold: new.threshold,
         total: new.total,
         name: new.name,
-        role: CosignerRole::Desktop,
-        label: new.label.clone(),
+        role: new.me.role,
+        label: new.me.label.clone(),
         key0: key0.pubkey,
         callback: None,
         account,
@@ -168,8 +177,8 @@ pub fn create(
     let mine = Response::new(
         network,
         &invite,
-        CosignerRole::Desktop,
-        new.label,
+        new.me.role,
+        new.me.label,
         pool,
         &key0,
         rng,
@@ -275,29 +284,21 @@ pub fn join(
     seed: &MasterSeed,
     network: Network,
     invite: &Invite,
-    label: String,
+    me: Me,
     progress: &(dyn Fn(u32) + Sync),
     rng: &mut (impl RngCore + CryptoRng),
 ) -> Result<String, Error> {
     if let Some(j) = state.joins.iter().find(|j| j.invite == *invite) {
         return j.reply.to_xslms(network).map_err(Error::new);
     }
-    check_label(&label).map_err(Error::new)?;
+    check_label(&me.label).map_err(Error::new)?;
     let key0 = seed.vault_key_at(invite.account, 0);
     if key0.pubkey == invite.key0 {
         return Err(Error::new("this wallet made that invite"));
     }
     let pool = seed.vault_pool(invite.account, u32::from(invite.pool_size), progress);
-    let reply = Response::new(
-        network,
-        invite,
-        CosignerRole::Desktop,
-        label,
-        pool,
-        &key0,
-        rng,
-    )
-    .map_err(Error::new)?;
+    let reply =
+        Response::new(network, invite, me.role, me.label, pool, &key0, rng).map_err(Error::new)?;
     let message = reply.to_xslms(network).map_err(Error::new)?;
     state.joins.push(Join {
         invite: invite.clone(),
@@ -383,6 +384,13 @@ mod tests {
         WalletState::new(Network::Devnet)
     }
 
+    fn me(label: &str) -> Me {
+        Me {
+            role: CosignerRole::Phone,
+            label: label.into(),
+        }
+    }
+
     #[test]
     fn three_wallets_make_a_vault() {
         let net = Network::Devnet;
@@ -393,7 +401,7 @@ mod tests {
             name: "Family".into(),
             threshold: 2,
             total: 3,
-            label: "a".into(),
+            me: me("a"),
             pool_size: 4,
         };
         let s = create(&mut states[0], &seeds[0], net, new, &|_| {}, &mut rng).unwrap();
@@ -407,7 +415,7 @@ mod tests {
             &seeds[0],
             net,
             &invite,
-            "a".into(),
+            me("a"),
             &|_| {},
             &mut rng
         )
@@ -418,7 +426,7 @@ mod tests {
             &seeds[1],
             net,
             &invite,
-            "b".into(),
+            me("b"),
             &|_| {},
             &mut rng,
         )
@@ -428,7 +436,7 @@ mod tests {
             &seeds[1],
             net,
             &invite,
-            "b".into(),
+            me("b"),
             &|_| {},
             &mut rng,
         )
@@ -439,7 +447,7 @@ mod tests {
             &seeds[2],
             net,
             &invite,
-            "c".into(),
+            me("c"),
             &|_| {},
             &mut rng,
         )
@@ -458,6 +466,7 @@ mod tests {
         assert!(states[0].setups.is_empty());
         let made = states[0].vaults[vault].vault.clone();
         assert!(states[0].vaults[vault].me.is_some());
+        assert!(made.cosigners.iter().all(|c| c.role == CosignerRole::Phone));
 
         // A vault with someone's keys swapped is refused by the joiner it leaves out.
         let mut forged = made.clone();
