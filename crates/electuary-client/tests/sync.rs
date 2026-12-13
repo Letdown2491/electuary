@@ -5,7 +5,9 @@ use std::task::Poll;
 
 use electuary_client::state::WalletState;
 use electuary_client::sync::MAX_REQUESTS;
-use electuary_client::{build_payment, sync, Amount, Error, Server, SyncOptions, SyncReport};
+use electuary_client::{
+    build_payment, check_server, sync, Amount, Error, Server, SyncOptions, SyncReport,
+};
 use electuary_client::{Checkpoint, KEEP_BLOCKS};
 use electuary_protocol::{
     encode_alerts, encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool,
@@ -261,6 +263,7 @@ fn opts() -> SyncOptions {
         decoys_per_match: 1,
         checkpoints: Vec::new(),
         keep_blocks: KEEP_BLOCKS,
+        spare_keys: 0,
     }
 }
 
@@ -303,10 +306,7 @@ fn restore_finds_payments_past_the_first_gap_window() {
     assert_eq!(report.matched_blocks, 3);
     assert_eq!(state.balance().unwrap().spendable, 3 * BLOCK_REWARD);
     assert!(state.keys.len() > 60);
-    assert!(report
-        .warnings
-        .iter()
-        .any(|w| w.contains("only one server")));
+    assert_eq!(report.agreed, ["honest"]);
 }
 
 #[test]
@@ -328,10 +328,64 @@ fn a_server_that_omits_an_address_is_caught() {
         "{:?}",
         report.warnings
     );
+    assert_eq!(report.agreed, ["honest"]);
     assert_eq!(
         state.balance().unwrap().spendable + state.balance().unwrap().immature,
         BLOCK_REWARD
     );
+}
+
+#[test]
+fn servers_can_be_checked_before_they_are_used() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
+    push_quiet(&mut chain, 20);
+    let check =
+        |state: &WalletState, server: &Mock| pollster::block_on(check_server(state, server));
+    let good = Mock::new("good", chain.clone());
+
+    // Nothing to compare with before the first sync.
+    let mut state = WalletState::new(NET);
+    let found = check(&state, &good).unwrap();
+    assert_eq!((found.tip_height, found.agrees), (21, None));
+
+    run(&mut state, &seed, &[Mock::new("honest", chain.clone())]).unwrap();
+    assert_eq!(check(&state, &good).unwrap().agrees, Some(true));
+    let mut liar = Mock::new("liar", chain.clone());
+    liar.omit_at = Some(1);
+    assert_eq!(check(&state, &liar).unwrap().agrees, Some(false));
+    // Being a few blocks behind is no reason to distrust it.
+    chain.truncate(15);
+    let behind = check(&state, &Mock::new("behind", chain)).unwrap();
+    assert_eq!((behind.tip_height, behind.agrees), (14, Some(true)));
+}
+
+#[test]
+fn a_rescan_finds_the_same_payments_again() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
+    push_block(&mut chain, seed.key_at(30).address_hash(), vec![]);
+    push_quiet(&mut chain, 5);
+    let mined = chain[1].header.timestamp;
+    let servers = [Mock::new("one", chain.clone()), Mock::new("two", chain)];
+    let mut state = WalletState::new(NET);
+    assert_eq!(run(&mut state, &seed, &servers).unwrap().agreed.len(), 2);
+    let before = state.balance().unwrap();
+    assert_eq!(state.history()[0].time, Some(mined));
+    // Nothing new, and both still agree.
+    assert_eq!(run(&mut state, &seed, &servers).unwrap().agreed.len(), 2);
+
+    let keys = state.keys.len();
+    state.rescan();
+    assert_eq!((state.txs.len(), state.tip_height()), (0, None));
+    // It already has its addresses, so it doesn't need its seed.
+    let mut rng = ChaCha20Rng::from_seed([5; 32]);
+    let opts = opts();
+    let synced = sync(&mut state, None, &servers, &opts, &mut rng, |_, _| {});
+    assert!(!pollster::block_on(synced).unwrap().needs_seed);
+    assert_eq!((state.balance().unwrap(), state.keys.len()), (before, keys));
 }
 
 #[test]
@@ -1255,6 +1309,30 @@ fn a_wallet_syncs_without_its_seed_and_catches_up_with_it() {
     assert!(!report.needs_seed);
     assert_eq!(state.txs.len(), 2);
     assert!(state.base() > 0);
+}
+
+#[test]
+fn spare_addresses_let_a_wallet_go_longer_without_its_seed() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    push_quiet(&mut chain, 3);
+    let opts = SyncOptions {
+        spare_keys: 4,
+        ..opts()
+    };
+    let mut state = WalletState::new(NET);
+    let mut rng = ChaCha20Rng::from_seed([5; 32]);
+    let server = [Mock::new("honest", chain.clone())];
+    let first = sync(&mut state, Some(&seed), &server, &opts, &mut rng, |_, _| {});
+    pollster::block_on(first).unwrap();
+    // Two spare receiving addresses, so the third payment is the one that needs the seed.
+    for paid in 0..3 {
+        push_block(&mut chain, seed.key_at(2 * paid).address_hash(), vec![]);
+        let server = [Mock::new("honest", chain.clone())];
+        let synced = sync(&mut state, None, &server, &opts, &mut rng, |_, _| {});
+        let report = pollster::block_on(synced).unwrap();
+        assert_eq!((report.new_txs, report.needs_seed), (1, paid == 2));
+    }
 }
 
 #[test]

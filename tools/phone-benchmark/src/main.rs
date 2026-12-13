@@ -146,6 +146,7 @@ fn options() -> SyncOptions {
         decoys_per_match: 1,
         checkpoints: release_checkpoints(Network::Mainnet),
         keep_blocks: KEEP_BLOCKS,
+        spare_keys: 0,
     }
 }
 
@@ -226,6 +227,7 @@ fn sign() {
     state.txs.push(WalletTx {
         height: 10,
         tx_index: 0,
+        time: None,
         raw: paid.to_bytes(),
     });
     let to = Address {

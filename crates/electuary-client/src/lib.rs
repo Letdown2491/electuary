@@ -26,7 +26,8 @@ pub use send::{build_payment, Amount, Payment};
 pub use server::Server;
 pub use state::{Account, Balance, HistoryEntry, WalletState};
 pub use sync::{
-    alert_concerns, match_batch, sync, BatchMatch, Progress, SyncOptions, SyncReport, KEEP_BLOCKS,
+    alert_concerns, check_server, derive_keys, match_batch, sync, BatchMatch, Progress,
+    ServerCheck, SyncOptions, SyncReport, KEEP_BLOCKS,
 };
 pub use vault::{add_vault, parse_vault, WalletVault};
 

@@ -76,3 +76,15 @@ publishing {
         }
     }
 }
+
+// `generate.sh --tests-only` leaves the phone's library out, and without this check an app would
+// still build, then crash when it starts.
+val checkNative = tasks.register("checkNative") {
+    val library = file("generated/jniLibs/arm64-v8a/libelectuary_mobile.so")
+    doLast {
+        check(library.exists()) { "The native library is missing. Build it with kotlin/generate.sh." }
+    }
+}
+tasks.configureEach {
+    if (Regex("(copy|merge).*JniLib.*").matches(name)) dependsOn(checkNative)
+}

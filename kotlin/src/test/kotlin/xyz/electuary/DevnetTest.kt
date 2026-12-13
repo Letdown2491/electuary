@@ -79,8 +79,11 @@ class DevnetTest {
         a = Wallet.open(phrase, saved)
         assertNotNull("the cancelled sync's headers were lost", a.tipHeight())
         val report = a.sync(servers, null)
-        // Its only complaint is that one server can't be checked against another.
-        assertTrue("${report.warnings}", report.warnings.single().startsWith("only one server"))
+        // With one server, nothing else could agree.
+        assertEquals(emptyList<String>(), report.warnings)
+        assertEquals(1, report.agreed.size)
+        // Blocks near the tip don't count, so this short chain may have nothing to compare.
+        assertTrue(a.checkServer(servers[0]).agrees != false)
         assertEquals(2uL * XSL, a.spendable())
         assertEquals(2, a.history(Account.Main).count { it.coinbase })
 
@@ -95,8 +98,8 @@ class DevnetTest {
         assertTrue("$refused", refused is WalletException.Refused)
         assertEquals(listOf(first.details().txid), a.pending())
 
-        // In the background, the other wallet stays locked. It finds payments all the same, and
-        // says it needs its phrase to look any further ahead.
+        // In the background, the other wallet stays locked. It finds payments all the same. It
+        // has never synced with its phrase, so it has no spare addresses, and says it needs it.
         Wallet.openLocked(b.save()).use { locked ->
             assertTrue(locked.sync(servers, null).needsUnlock)
             // The server lists new payments every few seconds.

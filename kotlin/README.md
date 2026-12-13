@@ -69,7 +69,7 @@ Android can kill an app without warning, so save about every 15 seconds during a
 
 **Treat `Unsure` as "maybe sent".** If the connection drops while sending, nobody knows whether the payment got out. The wallet keeps it as pending. Sync to find out, or call `resubmit`, which can't pay twice. Never make a new payment in its place. Only `Refused` means it wasn't sent. An app that's cancelled or killed while sending should also treat the payment as "maybe sent", so save as soon as the app can.
 
-**Use two servers or more, run by different people.** The wallet compares them, and that's how it catches one that lies. With a single server it warns on every sync.
+**Use two servers or more, run by different people.** The wallet compares them, and that's how it catches one that lies. After each sync, `report.agreed` lists the servers that agreed, so you can ask for another when there's only one. `checkServer` checks a server before the user adds it.
 
 **Show the details, not the request.** Before anyone confirms, show what `details()` returns for a payment, and everything `reviewVaultPayment` returns for a vault payment, warnings included.
 
@@ -106,7 +106,7 @@ WorkManager.getInstance(context)
 
 - **How often:** every few hours is plenty for noticing payments. Each sync shows servers the phone's IP address, so syncing more often also tells them more about when the phone is on and where it connects from.
 - **When Android stops the work,** the coroutine is cancelled, the `finally` saves, and the next sync carries on.
-- **When `report.needsUnlock` is true,** the wallet has been paid and needs more addresses than it has. It still finds payments to the ones it knows, including the one `receiveAddress` gives out. Sync once more after the user next unlocks it.
+- **When `report.needsUnlock` is true,** the wallet has used up its spare addresses, which takes about 20 payments without an unlock. It still finds payments to the ones it knows, including the one `receiveAddress` gives out. Sync once more after the user next unlocks it.
 - **Always sync when the app opens.** Phones often delay background work, sometimes by days.
 
 ### What a sync costs

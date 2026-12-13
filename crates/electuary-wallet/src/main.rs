@@ -458,6 +458,7 @@ impl Session {
             decoys_per_match: 1,
             checkpoints: release_checkpoints(self.network),
             keep_blocks: KEEP_BLOCKS,
+            spare_keys: 0,
         };
         let mut state = self.contents.state.clone();
         let (seed, servers) = (self.seed(), self.servers());
@@ -484,6 +485,9 @@ impl Session {
         let report = result?;
         for w in &report.warnings {
             eprintln!("warning: {w}");
+        }
+        if report.agreed.len() < 2 {
+            eprintln!("warning: only one server checked; a second, run by someone else, would let your wallet double-check its answers");
         }
         if report.reorged_blocks > 0 {
             eprintln!("note: a reorg replaced {} blocks", report.reorged_blocks);

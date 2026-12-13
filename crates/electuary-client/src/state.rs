@@ -141,6 +141,9 @@ pub struct WalletTx {
     pub height: u64,
     /// Index in the block.
     pub tx_index: u32,
+    /// When the block was mined, in Unix seconds. `None` if saved by versions up to 0.2.0.
+    #[serde(default)]
+    pub time: Option<u64>,
     /// The raw transaction.
     #[serde(with = "hex_bytes")]
     pub raw: Vec<u8>,
@@ -245,6 +248,23 @@ impl WalletState {
             vaults: Vec::new(),
             setups: Vec::new(),
             joins: Vec::new(),
+        }
+    }
+
+    /// Forget the chain and every confirmed payment, so that the next sync checks every block
+    /// again. The wallet keeps its addresses, its vaults and the payments it has sent that haven't
+    /// confirmed.
+    pub fn rescan(&mut self) {
+        self.anchor = None;
+        self.birthday = None;
+        self.block_hashes.clear();
+        self.filters.clear();
+        self.searched = Some(Searched { height: 0, keys: 0 });
+        self.downloads.clear();
+        self.txs.clear();
+        self.unconfirmed.clear();
+        for wv in &mut self.vaults {
+            (wv.scanned, wv.searched) = (false, 0);
         }
     }
 
@@ -489,7 +509,8 @@ impl WalletState {
         let by_addr = self.owned(account);
         let mut values: HashMap<OutPoint, u64> = HashMap::new();
         let mut out = Vec::new();
-        let mut entry = |tx: &Transaction, height: Option<u64>, tx_index: u32| {
+        let mut entry = |tx: &Transaction, block: Option<&WalletTx>| {
+            let height = block.map(|b| b.height);
             let received: u64 = tx
                 .outputs
                 .iter()
@@ -497,12 +518,12 @@ impl WalletState {
                 .map(|o| o.amount)
                 .sum();
             let spent: u64 = tx.inputs.iter().filter_map(|i| values.get(i)).sum();
-            if let Some(h) = height {
+            if let Some(b) = block {
                 for (i, o) in tx.outputs.iter().enumerate() {
                     if by_addr.contains_key(&o.addr_hash) {
                         let op = OutPoint {
-                            height: h,
-                            tx_index,
+                            height: b.height,
+                            tx_index: b.tx_index,
                             out_index: i as u32,
                         };
                         values.insert(op, o.amount);
@@ -515,6 +536,7 @@ impl WalletState {
                 || tx.auth.iter().any(|a| by_addr.contains_key(&a.addr_hash()));
             touches.then(|| HistoryEntry {
                 height,
+                time: block.and_then(|b| b.time),
                 txid: tx.txid(),
                 net: received as i128 - spent as i128,
                 coinbase: tx.is_coinbase(),
@@ -522,12 +544,12 @@ impl WalletState {
         };
         for wtx in &self.txs {
             if let Ok(tx) = Transaction::from_bytes(&wtx.raw) {
-                out.extend(entry(&tx, Some(wtx.height), wtx.tx_index));
+                out.extend(entry(&tx, Some(wtx)));
             }
         }
         for raw in self.unconfirmed_raws() {
             if let Ok(tx) = Transaction::from_bytes(raw) {
-                out.extend(entry(&tx, None, 0));
+                out.extend(entry(&tx, None));
             }
         }
         out
@@ -630,6 +652,8 @@ pub struct Balance {
 pub struct HistoryEntry {
     /// Block height, or `None` while pending.
     pub height: Option<u64>,
+    /// When its block was mined, in Unix seconds, if it has one and the wallet recorded it.
+    pub time: Option<u64>,
     /// The txid.
     pub txid: Hash32,
     /// Change in the wallet's balance, in grains (negative for sends, fee included).

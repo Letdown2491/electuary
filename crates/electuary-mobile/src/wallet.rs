@@ -50,6 +50,9 @@ pub struct HistoryEntry {
     pub txid: String,
     /// The block it's in, or null until it confirms.
     pub height: Option<u64>,
+    /// When that block was mined, in seconds since 1970. Null until it confirms, and for payments
+    /// saved by older versions.
+    pub time: Option<u64>,
     /// Change in the balance, in grains. Negative for payments out, fee included.
     pub net: i64,
     /// Whether it's a mining reward.
@@ -99,8 +102,21 @@ pub struct SyncReport {
     /// Whether the wallet was locked and has to look for more addresses than it has. Until it's
     /// unlocked and synced, it may miss payments to addresses that haven't been used yet.
     pub needs_unlock: bool,
+    /// Labels of the servers that agreed with each other. With fewer than two, nothing
+    /// double-checked the answers, so suggest that the user adds another.
+    pub agreed: Vec<String>,
     /// Things the user should hear about, such as servers that disagree or a double-spend.
     pub warnings: Vec<String>,
+}
+
+/// What [`Wallet::check_server`] found.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ServerCheck {
+    /// The server's newest block.
+    pub tip_height: u64,
+    /// Whether it agrees with the wallet about the chain. Null if there's nothing to compare yet,
+    /// as before the first sync.
+    pub agrees: Option<bool>,
 }
 
 /// What to do about a message from the live stream.
@@ -399,6 +415,9 @@ fn read_phrase(phrase: Vec<u8>) -> Result<MasterSeed, WalletError> {
     MasterSeed::from_phrase(&words).map_err(WalletError::BadPhrase)
 }
 
+/// Enough for 20 payments to a locked wallet, as half of them are for change.
+const SPARE_KEYS: u32 = 40;
+
 #[uniffi::export]
 impl Wallet {
     /// Make a wallet from a recovery phrase, as UTF-8 text.
@@ -512,6 +531,7 @@ impl Wallet {
             decoys_per_match: 1,
             checkpoints: release_checkpoints(self.network),
             keep_blocks: client::KEEP_BLOCKS,
+            spare_keys: SPARE_KEYS,
         };
         let mut state = self.work()?;
         let seed = self.try_seed();
@@ -542,8 +562,27 @@ impl Wallet {
             new_txs: report.new_txs as u64,
             unconfirmed_txs: report.unconfirmed_txs as u64,
             needs_unlock: report.needs_seed,
+            agreed: report.agreed,
             warnings: report.warnings,
         })
+    }
+
+    /// Check a server before the user adds it: that it answers, that it's on the wallet's network,
+    /// and whether it agrees with what the wallet already holds. It works during a sync.
+    pub async fn check_server(&self, server: Arc<dyn Server>) -> Result<ServerCheck, WalletError> {
+        let state = self.read().clone();
+        let check = client::check_server(&state, &Remote(server)).await?;
+        Ok(ServerCheck {
+            tip_height: check.tip_height,
+            agrees: check.agrees,
+        })
+    }
+
+    /// Forget every block and confirmed payment, so that the next sync checks the whole chain
+    /// again. The balance is wrong until it has. Addresses, vaults and pending payments stay.
+    pub fn rescan(&self) -> Result<(), WalletError> {
+        self.work()?.rescan();
+        Ok(())
     }
 
     /// Take in a binary message from a server's live stream, at `wss://<server>/v1/stream`, while
@@ -589,6 +628,7 @@ impl Wallet {
                 Ok(HistoryEntry {
                     txid: hex::encode(e.txid),
                     height: e.height,
+                    time: e.time,
                     net: e.net.try_into().map_err(failed)?,
                     coinbase: e.coinbase,
                 })
@@ -643,15 +683,14 @@ impl Wallet {
         fee_rate: u64,
     ) -> Result<Arc<Payment>, WalletError> {
         let to = parse_address(address.trim(), self.network).map_err(failed)?;
+        let seed = self.seed()?;
+        // While there's a seed to hand, replace the spare addresses used since the last time.
+        if let Ok(mut state) = self.work() {
+            let wanted = state.required_key_count() + SPARE_KEYS;
+            client::derive_keys(&mut state, &seed, wanted, &mut |_| {});
+        }
         let state = self.read().clone();
-        let p = client::build_payment(
-            &state,
-            &*self.seed()?,
-            &to,
-            amount.into(),
-            fee_rate,
-            &mut OsRng,
-        )?;
+        let p = client::build_payment(&state, &seed, &to, amount.into(), fee_rate, &mut OsRng)?;
         Ok(Arc::new(Payment {
             details: PaymentDetails {
                 txid: hex::encode(p.tx.txid()),

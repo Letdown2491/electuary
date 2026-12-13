@@ -487,6 +487,7 @@ fn vault_payments_match_scruple() {
         state.txs.push(WalletTx {
             height,
             tx_index: 1,
+            time: None,
             raw: creator.to_bytes(),
         });
         utxos.insert(

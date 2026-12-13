@@ -45,6 +45,10 @@ pub struct SyncOptions {
     /// How many recent blocks to keep hashes and filters for, normally [`KEEP_BLOCKS`]. Older
     /// ones are dropped once they've been searched, which stops the wallet's file growing.
     pub keep_blocks: u64,
+    /// Addresses to derive beyond the ones the gap limit needs, whenever there's a seed. Half of
+    /// them are for receiving, and each lets a wallet that syncs without its seed be paid once
+    /// more before it needs it. 0 for a wallet that always has its seed.
+    pub spare_keys: u32,
 }
 
 /// A good value for [`SyncOptions::keep_blocks`]: about five weeks, which take 700 KB saved.
@@ -83,6 +87,9 @@ pub struct SyncReport {
     /// Whether the wallet needs more addresses than it has, and had no seed to derive them. It
     /// may miss payments until it syncs with one.
     pub needs_seed: bool,
+    /// Labels of the servers whose chain and filters are the ones this wallet now holds. With
+    /// fewer than two, nothing double-checked the answers.
+    pub agreed: Vec<String>,
     /// Problems worth showing that didn't stop the sync.
     pub warnings: Vec<String>,
 }
@@ -102,8 +109,9 @@ struct Live<'a, S> {
     status: Status,
 }
 
-/// Derive keys until the wallet has `count` of them.
-fn derive_keys(
+/// Derive keys until the wallet has `count` of them. The next sync looks for the new ones in
+/// every block.
+pub fn derive_keys(
     state: &mut WalletState,
     seed: &MasterSeed,
     count: u32,
@@ -646,6 +654,7 @@ async fn compare_servers<'a, S: Server>(
     for live in servers {
         let s = live.server;
         if std::ptr::eq(s, primary) {
+            report.agreed.push(s.label());
             kept.push(live);
             continue;
         }
@@ -684,7 +693,10 @@ async fn compare_servers<'a, S: Server>(
             Err(e) => report.warnings.push(e.to_string()),
         }
         match first_bad {
-            None => kept.push(live),
+            None => {
+                report.agreed.push(s.label());
+                kept.push(live);
+            }
             Some(at) => {
                 settle_disagreement(state, &ours, primary, s, at).await?;
                 report.warnings.push(format!(
@@ -696,6 +708,45 @@ async fn compare_servers<'a, S: Server>(
     }
     Ok(kept)
 }
+
+/// What [`check_server`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerCheck {
+    /// The server's newest block.
+    pub tip_height: u64,
+    /// Whether it agrees with the wallet about the chain and its filters. `None` if they hold no
+    /// blocks in common yet, so there's nothing to compare.
+    pub agrees: Option<bool>,
+}
+
+/// Check a server before the wallet starts using it: that it answers, serves the wallet's
+/// network, and agrees with what the wallet already holds. Reveals nothing about the wallet but
+/// roughly how recently it synced.
+pub async fn check_server<S: Server>(state: &WalletState, s: &S) -> Result<ServerCheck, Error> {
+    let status = server::status(s).await?;
+    if status.genesis_hash != state.network()?.genesis_hash() {
+        return Err(Error::new(format!(
+            "{} serves a different network",
+            s.label()
+        )));
+    }
+    let tip_height = status.tip.height;
+    // The newest blocks can differ between honest servers, so look a little below them. A filter
+    // header covers every filter before it.
+    let common = state.tip_height().unwrap_or(0).min(tip_height);
+    let agrees = match common.checked_sub(SETTLED).filter(|&h| h >= state.base()) {
+        Some(h) => {
+            let ours = filter_headers(state)[(h - state.base()) as usize];
+            let (hash, theirs) = server::filter_header(s, h).await?;
+            Some(state.hash_at(h) == Some(hash) && theirs == ours)
+        }
+        None => None,
+    };
+    Ok(ServerCheck { tip_height, agrees })
+}
+
+/// Blocks this far below the tip are unlikely to be replaced.
+const SETTLED: u64 = 6;
 
 /// Heights in `range` whose filter matches any of `keys`.
 fn matching_heights(
@@ -756,6 +807,7 @@ fn wallet_txs(ours: &HashSet<Hash32>, height: u64, block: &Block) -> Vec<WalletT
         .map(|(tx_index, tx)| WalletTx {
             height,
             tx_index,
+            time: Some(block.header.timestamp),
             raw: tx.to_bytes(),
         })
         .collect()
@@ -958,12 +1010,6 @@ pub async fn sync<S: Server>(
                 report.warnings.join("; ")
             ))
         })?;
-    if live.len() < 2 {
-        report.warnings.push(
-            "only one server checked; a second, run by someone else, would let your wallet double-check its answers".into(),
-        );
-    }
-
     let tip = primary_status.tip.height;
     let held = state.next_height() as usize;
     let mut checked = state.clone();
@@ -982,6 +1028,7 @@ pub async fn sync<S: Server>(
     let (from, live) = if is_current(chain, &live) {
         // Every server is where the wallet already is. A filter header covers all the filters
         // before it, so there's nothing left to compare either.
+        report.agreed = live.iter().map(|l| l.server.label()).collect();
         (tip.saturating_sub(REORG_WINDOW), live)
     } else {
         let synced = sync_chain(chain, primary, tip, opts, rng, &mut |p| progress(p, None)).await?;
@@ -1058,8 +1105,8 @@ pub async fn sync<S: Server>(
         .max(base);
     loop {
         if let Some(seed) = seed {
-            let required = state.required_key_count();
-            derive_keys(state, seed, required, &mut |p| progress(p, None));
+            let wanted = state.required_key_count() + opts.spare_keys;
+            derive_keys(state, seed, wanted, &mut |p| progress(p, None));
         }
         let watched = state.watched();
         let new_keys: Vec<Hash32> = watched.difference(&scanned).copied().collect();

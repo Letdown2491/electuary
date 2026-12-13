@@ -12,12 +12,14 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SCRUPLE_TAG=v0.0.6
 BIN="$ROOT/target/devnet-bin"
 DATA="$ROOT/target/phone-devnet"
+# Not the usual port, which the node in your own Scruple wallet may be using.
+RPC=127.0.0.1:38332
 
 if [ "${1:-}" = mine ]; then
     threads=$(( $(nproc) > 64 ? 64 : $(nproc) ))
-    curl -sf -X POST -H "X-Scruple-Cookie: $(cat "$DATA/node/.cookie")" \
+    curl -s -X POST -H "X-Scruple-Cookie: $(cat "$DATA/node/.cookie")" \
         -d "{\"method\":\"mine\",\"params\":{\"address\":\"${2:?give an address}\",\"blocks\":${3:-1},\"threads\":$threads}}" \
-        http://127.0.0.1:18332/ | jq -e .ok
+        "http://$RPC/" | jq -e 'if .ok then "mined" else .error end'
     exit
 fi
 
@@ -29,8 +31,8 @@ cargo build --release --locked -p electuary-server
 rm -rf "$DATA"
 mkdir -p "$DATA"
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
-"$BIN/bin/scruple" node --network devnet --data-dir "$DATA/node" --no-listen >"$DATA/node.log" 2>&1 &
+"$BIN/bin/scruple" node --network devnet --data-dir "$DATA/node" --no-listen --rpc "$RPC" >"$DATA/node.log" 2>&1 &
 for _ in $(seq 60); do [ -s "$DATA/node/.cookie" ] && break; sleep 0.5; done
-"$ROOT/target/release/electuary" --network devnet --rpc-cookie "$DATA/node/.cookie" \
+"$ROOT/target/release/electuary" --network devnet --rpc "http://$RPC" --rpc-cookie "$DATA/node/.cookie" \
     --data-dir "$DATA/server" --listen 127.0.0.1:8750 --metrics-listen 127.0.0.1:9750 &
 wait
