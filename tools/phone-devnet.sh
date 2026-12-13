@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A private test chain for trying the example Android app, with coins that are worth nothing.
+# A private test chain for trying an Android wallet, with coins that are worth nothing.
 # Needs what tools/devnet-e2e.sh needs.
 #
 #   tools/phone-devnet.sh                    run a node and a server until Ctrl+C

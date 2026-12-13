@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Build on Electuary</title>
-<meta name="description" content="Wallets, shop checkouts, alerts and dashboards can use Scruple through Electuary, with no node to run: a Rust client library and an open protocol.">
+<meta name="description" content="Wallets, shop checkouts, alerts and dashboards can use Scruple through Electuary, with no node to run: client libraries for Rust and Android, and an open protocol.">
 <meta name="referrer" content="no-referrer">
 <link rel="canonical" href="https://electuary.xyz/build.html">
 <meta name="theme-color" content="#13110c">
@@ -13,7 +13,7 @@
 <meta property="og:site_name" content="Electuary">
 <meta property="og:locale" content="en_GB">
 <meta property="og:title" content="Build on Electuary">
-<meta property="og:description" content="Wallets, shop checkouts, alerts and dashboards can use Scruple through Electuary, with no node to run: a Rust client library and an open protocol.">
+<meta property="og:description" content="Wallets, shop checkouts, alerts and dashboards can use Scruple through Electuary, with no node to run: client libraries for Rust and Android, and an open protocol.">
 <meta property="og:url" content="https://electuary.xyz/build.html">
 <meta property="og:image" content="https://electuary.xyz/img/share.jpg">
 <meta property="og:image:secure_url" content="https://electuary.xyz/img/share.jpg">
@@ -23,7 +23,7 @@
 <meta property="og:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Build on Electuary">
-<meta name="twitter:description" content="Wallets, shop checkouts, alerts and dashboards can use Scruple through Electuary, with no node to run: a Rust client library and an open protocol.">
+<meta name="twitter:description" content="Wallets, shop checkouts, alerts and dashboards can use Scruple through Electuary, with no node to run: client libraries for Rust and Android, and an open protocol.">
 <meta name="twitter:image" content="https://electuary.xyz/img/share.jpg">
 <meta name="twitter:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
@@ -140,7 +140,19 @@
           </div>
         </div>
       </li>
-      <li><h3>A browser or phone app</h3><p>The library has no native dependencies and builds for WebAssembly, which is tested on every change. There are no JavaScript, Kotlin or Swift bindings yet, so you’d write a thin layer over it. Servers accept requests from any website.</p></li>
+      <li>
+        <h3>An Android app</h3>
+        <div class="rows__body">
+          <p>The Kotlin library does all that the Rust one does, and comes with its own networking. It needs Android 8.0 or newer on a 64-bit ARM phone. Catching up after a day away takes about a second. Download it from a <a href="https://github.com/Letdown2491/electuary/releases">release</a>, then follow the <a href="https://github.com/Letdown2491/electuary/blob/main/kotlin/README.md">Kotlin guide</a>:</p>
+          <div class="cmd">
+            <pre><code>val servers = listOf(HttpServer("https://node1.electuary.xyz"))
+wallet.sync(servers, null)
+val balance = wallet.balance(Account.Main).spendable</code></pre>
+            <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+          </div>
+        </div>
+      </li>
+      <li><h3>A browser app</h3><p>The library has no native dependencies and builds for WebAssembly, which is tested on every change. There are no JavaScript bindings yet, so you’d write a thin layer over it. Servers accept requests from any website.</p></li>
       <li><h3>Another language</h3><p>Possible, but a big job: you’d reimplement the filters, header checks, Scruple’s transaction format and its SQIsign signatures. The <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">protocol</a> and <a href="https://github.com/Letdown2491/electuary/blob/main/docs/filters-v1.md">filter</a> specs come with test vectors to check each part.</p></li>
     </ul>
   </section>

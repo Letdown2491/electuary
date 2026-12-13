@@ -6,8 +6,6 @@ It's a wrapper around the Rust library [`electuary-client`](../crates/electuary-
 
 Nobody has independently audited this code. Don't trust it with real savings yet.
 
-The example app, [Garner Wallet](example/README.md), is a small wallet that puts everything below together.
-
 ## Add it to an app
 
 Build it as described [below](#build-it), or download `electuary-android-<version>.aar` from a [release](https://github.com/Letdown2491/electuary/releases) that has one, and put it in your app's `libs` folder. Then add it and the two libraries it uses:
