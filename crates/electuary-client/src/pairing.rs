@@ -367,6 +367,7 @@ fn add_new_vault(state: &mut WalletState, vault: Vault, seed: &MasterSeed) -> Re
         vault,
         me,
         scanned: true,
+        searched: 0,
         open: Vec::new(),
     });
     Ok(state.vaults.len() - 1)

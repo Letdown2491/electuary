@@ -22,9 +22,13 @@ pub struct WalletVault {
     pub vault: Vault,
     /// Which cosigner this wallet's seed is, if any. Without one it can only watch.
     pub me: Option<usize>,
-    /// Whether a sync has looked for its transactions yet.
+    /// Whether a sync has finished looking for its transactions.
     #[serde(default)]
     pub scanned: bool,
+    /// While one hasn't, how many of its addresses have been looked for in the blocks the wallet
+    /// has searched.
+    #[serde(default)]
+    pub searched: u32,
     /// Payments this wallet proposed or signed that haven't been submitted. Their coins are
     /// kept out of new proposals until they're spent or the payment is cancelled.
     #[serde(default, with = "as_payments")]
@@ -277,12 +281,15 @@ pub fn add_vault(state: &mut WalletState, vault: Vault, seed: &MasterSeed) -> Re
         state.birthday = None;
         state.block_hashes.clear();
         state.filters.clear();
+        state.searched = None;
+        state.downloads.clear();
     }
     let me = find_me(&vault, seed);
     state.vaults.push(WalletVault {
         vault,
         me,
         scanned: false,
+        searched: 0,
         open: Vec::new(),
     });
     Ok(state.vaults.len() - 1)

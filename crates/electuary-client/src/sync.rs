@@ -21,7 +21,7 @@ use rand_core::RngCore;
 
 use crate::checkpoints::{starting_checkpoint, Checkpoint};
 use crate::server::{self, Server};
-use crate::state::{KeyEntry, WalletState, WalletTx};
+use crate::state::{Account, KeyEntry, Searched, WalletState, WalletTx};
 use crate::Error;
 
 /// How far back each sync re-checks the chain for reorgs.
@@ -698,26 +698,6 @@ fn pick_for<'a, S>(
     Ok(pick(&candidates, rng))
 }
 
-/// Download a block from `server` and check it against our header and filter.
-async fn fetch_block<S: Server>(
-    state: &WalletState,
-    server: &S,
-    height: u64,
-) -> Result<Block, Error> {
-    let (Some(hash), Some(filter)) = (state.hash_at(height), state.filter_at(height)) else {
-        return Err(Error::new(format!(
-            "the wallet doesn't hold block {height}"
-        )));
-    };
-    let block = download_verified(&[server], &hash, height).await?;
-    if block_filter(&block) != filter {
-        return Err(Error::new(format!(
-            "the filter for block {height} doesn't match the block; a server is lying"
-        )));
-    }
-    Ok(block)
-}
-
 /// Whether `tx` pays or spends from any of `ours`.
 fn involves(tx: &Transaction, ours: &HashSet<Hash32>) -> bool {
     tx.outputs.iter().any(|o| ours.contains(&o.addr_hash))
@@ -737,17 +717,76 @@ fn wallet_txs(ours: &HashSet<Hash32>, height: u64, block: &Block) -> Vec<WalletT
         .collect()
 }
 
-/// Add `found` to the wallet's transactions. Returns how many were new.
+/// Add `found` to the wallet's transactions, in chain order. Returns how many were new.
 fn keep_txs(state: &mut WalletState, found: Vec<WalletTx>) -> usize {
-    let known: HashSet<(u64, u32)> = state.txs.iter().map(|t| (t.height, t.tx_index)).collect();
-    let before = state.txs.len();
-    state.txs.extend(
-        found
-            .into_iter()
-            .filter(|t| !known.contains(&(t.height, t.tx_index))),
-    );
-    state.txs.sort_by_key(|t| (t.height, t.tx_index));
-    state.txs.len() - before
+    let mut added = 0;
+    for tx in found {
+        let at = (tx.height, tx.tx_index);
+        if let Err(i) = state
+            .txs
+            .binary_search_by_key(&at, |t| (t.height, t.tx_index))
+        {
+            state.txs.insert(i, tx);
+            added += 1;
+        }
+    }
+    added
+}
+
+/// Download everything in the wallet's list of blocks, and keep the transactions that concern
+/// it. Each block leaves the list as soon as it's dealt with, so nothing is lost or repeated if
+/// the sync stops partway.
+async fn download_blocks<S: Server>(
+    state: &mut WalletState,
+    live: &[Live<'_, S>],
+    rng: &mut impl RngCore,
+    report: &mut SyncReport,
+    progress: &mut impl FnMut(Progress),
+) -> Result<(), Error> {
+    if state.downloads.is_empty() {
+        return Ok(());
+    }
+    let mut picked = Vec::with_capacity(state.downloads.len());
+    for &(height, real) in &state.downloads {
+        let hash = state
+            .hash_at(height)
+            .ok_or_else(|| Error::new(format!("the wallet doesn't hold block {height}")))?;
+        picked.push((height, real, hash, pick_for(live, height, rng)?));
+    }
+    let total = picked.len();
+    progress(Progress::Blocks { done: 0, total });
+    // Built once: keys are only derived between downloads, and a vault can have 20,000 addresses.
+    let ours = state.all_owned();
+    let mut downloads = stream::iter(picked)
+        .map(|(height, real, hash, server)| async move {
+            let block = download_verified(&[server], &hash, height).await?;
+            Ok::<_, Error>((height, real, block))
+        })
+        .buffer_unordered(MAX_REQUESTS);
+    let mut done = 0;
+    while let Some((height, real, block)) = downloads.try_next().await? {
+        if Some(block_filter(&block).as_slice()) != state.filter_at(height) {
+            // The block is right, as its hash shows, so the filter we hold is wrong. Drop it, and
+            // what follows, so the next sync fetches it again.
+            state.rewind_to(height);
+            return Err(Error::new(format!(
+                "the filter for block {height} doesn't match the block; a server is lying"
+            )));
+        }
+        // Only a real match is searched; a decoy's contents are never looked at.
+        if real {
+            report.matched_blocks += 1;
+            report.new_txs += keep_txs(state, wallet_txs(&ours, height, &block));
+        } else {
+            report.decoy_blocks += 1;
+        }
+        if let Some(i) = state.downloads.iter().position(|d| *d == (height, real)) {
+            state.downloads.remove(i);
+        }
+        done += 1;
+        progress(Progress::Blocks { done, total });
+    }
+    Ok(())
 }
 
 /// Find the wallet's unconfirmed transactions in `primary`'s mempool. Batches sent as filters
@@ -822,6 +861,10 @@ async fn scan_mempool<S: Server>(
 /// Bring the wallet up to date with the servers.
 ///
 /// Needs the seed only to derive more addresses when the gap limit requires it.
+///
+/// If it fails, or the future is dropped to cancel it, `state` is still good: save it, and the
+/// next sync carries on from there. New headers and filters are added only once every server's
+/// answers have been compared.
 pub async fn sync<S: Server>(
     state: &mut WalletState,
     seed: &MasterSeed,
@@ -868,10 +911,23 @@ pub async fn sync<S: Server>(
 
     let tip = primary_status.tip.height;
     let held = state.next_height() as usize;
-    let synced = sync_chain(state, primary, tip, opts, rng, &mut progress).await?;
+    let mut checked = state.clone();
+    if checked.searched.is_none() {
+        // Versions up to 0.2.0 didn't record this, and only kept finished syncs.
+        checked.searched = Some(Searched {
+            height: held as u64,
+            keys: state.keys.len() as u32,
+        });
+        // They could miss payments to a vault when its address window grew, so look again.
+        for wv in &mut checked.vaults {
+            (wv.scanned, wv.searched) = (false, 0);
+        }
+    }
+    let chain = &mut checked;
+    let synced = sync_chain(chain, primary, tip, opts, rng, &mut progress).await?;
     let mut unchanged = synced.unchanged;
     // A lower server can still be on the chain with more work; if so, follow it instead.
-    if let Some(n) = heavier_chain(state, &live, &synced, opts, &mut report).await? {
+    if let Some(n) = heavier_chain(chain, &live, &synced, opts, &mut report).await? {
         report.warnings.push(format!(
             "following {}: its chain has more work than {}'s",
             live[n].server.label(),
@@ -880,7 +936,7 @@ pub async fn sync<S: Server>(
         primary = live[n].server;
         primary_status = live[n].status.clone();
         let again = sync_chain(
-            state,
+            chain,
             primary,
             primary_status.tip.height,
             opts,
@@ -892,29 +948,41 @@ pub async fn sync<S: Server>(
     }
     // Count only blocks the wallet held before this sync, not ones it took and then replaced.
     report.reorged_blocks = held.saturating_sub(unchanged) as u64;
-    if state.block_hashes.last() != Some(&primary_status.tip.block_hash)
-        || filter_headers(state).last() != Some(&primary_status.tip.filter_header)
+    if chain.block_hashes.last() != Some(&primary_status.tip.block_hash)
+        || filter_headers(chain).last() != Some(&primary_status.tip.filter_header)
     {
         return Err(Error::new(format!(
             "{}'s headers or filters don't match its own status",
             primary.label()
         )));
     }
-    let live = compare_servers(state, primary, live, &mut report).await?;
+    let live = compare_servers(chain, primary, live, &mut report).await?;
+    *state = checked;
 
-    // Match filters, download blocks, and widen the address window until it stops growing.
+    // Finish what an interrupted sync left, then match filters, download blocks, and widen the
+    // address window until it stops growing. `searched` and `downloads` change together, so
+    // between them they always account for every block the wallet holds.
+    download_blocks(state, &live, rng, &mut report, &mut progress).await?;
     let base = state.base();
     let tip = state.next_height();
-    // Addresses already looked for up to `scanned_height`: the wallet's keys and the vaults
-    // that earlier syncs scanned. Newly imported vaults are looked for from the start.
-    let mut scanned: HashSet<Hash32> = state.keys.iter().map(KeyEntry::addr_hash).collect();
-    for wv in state.vaults.iter().filter(|v| v.scanned) {
-        scanned.extend(crate::vault::vault_addresses(
-            &wv.vault,
-            wv.vault.pool_size(),
-        ));
+    let mut searched = state.searched.expect("set before the chain was synced");
+    searched.height = searched.height.clamp(base, tip);
+    // Addresses already looked for up to that height: the wallet's keys and its vaults'
+    // addresses. Newly imported vaults are looked for from the start.
+    let mut scanned: HashSet<Hash32> = state
+        .keys
+        .iter()
+        .take(searched.keys as usize)
+        .map(KeyEntry::addr_hash)
+        .collect();
+    for wv in &state.vaults {
+        let count = if wv.scanned {
+            wv.vault.pool_size()
+        } else {
+            wv.searched
+        };
+        scanned.extend(crate::vault::vault_addresses(&wv.vault, count));
     }
-    let mut scanned_height = (unchanged as u64).clamp(base, tip);
     loop {
         let required = state.required_key_count();
         derive_keys(state, seed, required, &mut progress);
@@ -922,10 +990,11 @@ pub async fn sync<S: Server>(
         let new_keys: Vec<Hash32> = watched.difference(&scanned).copied().collect();
         let all_keys: Vec<Hash32> = watched.iter().copied().collect();
         let mut matches: BTreeSet<u64> = BTreeSet::new();
-        matches.extend(matching_heights(state, base..scanned_height, &new_keys)?);
-        matches.extend(matching_heights(state, scanned_height..tip, &all_keys)?);
-        scanned.extend(watched);
-        scanned_height = tip;
+        matches.extend(matching_heights(state, base..searched.height, &new_keys)?);
+        matches.extend(matching_heights(state, searched.height..tip, &all_keys)?);
+        // Only these have been looked for in every block now. A vault's other addresses, which an
+        // earlier sync counted as done, haven't been looked for in the new blocks.
+        scanned = watched;
 
         let mut fetches: Vec<(u64, bool)> = matches.iter().map(|&h| (h, true)).collect();
         for _ in 0..matches.len() * opts.decoys_per_match as usize {
@@ -938,38 +1007,20 @@ pub async fn sync<S: Server>(
         for i in (1..fetches.len()).rev() {
             fetches.swap(i, rng.next_u32() as usize % (i + 1));
         }
-        // Built once a pass: keys are only derived above, and a vault can have 20,000 addresses.
-        let ours = state.all_owned();
-        let total = fetches.len();
-        let picked: Vec<(u64, bool, &S)> = fetches
-            .into_iter()
-            .map(|(h, real)| Ok((h, real, pick_for(&live, h, rng)?)))
-            .collect::<Result<_, Error>>()?;
-        progress(Progress::Blocks { done: 0, total });
-        let mut found = Vec::new();
-        {
-            let (held, ours) = (&*state, &ours);
-            let mut downloads = stream::iter(picked)
-                .map(|(height, real, server)| async move {
-                    let block = fetch_block(held, server, height).await?;
-                    // Only a real match is searched; a decoy's contents are never looked at.
-                    Ok::<_, Error>(real.then(|| wallet_txs(ours, height, &block)))
-                })
-                .buffer_unordered(MAX_REQUESTS);
-            let mut done = 0;
-            while let Some(txs) = downloads.try_next().await? {
-                done += 1;
-                progress(Progress::Blocks { done, total });
-                match txs {
-                    Some(txs) => {
-                        report.matched_blocks += 1;
-                        found.extend(txs);
-                    }
-                    None => report.decoy_blocks += 1,
-                }
-            }
+        searched = Searched {
+            height: tip,
+            keys: state.keys.len() as u32,
+        };
+        // Counted before the downloads below, which can raise it.
+        let counts: Vec<u32> = (0..state.vaults.len())
+            .map(|v| state.required_count(Account::Vault(v)))
+            .collect();
+        for (wv, count) in state.vaults.iter_mut().zip(counts) {
+            (wv.scanned, wv.searched) = (false, count);
         }
-        report.new_txs += keep_txs(state, found);
+        state.searched = Some(searched);
+        state.downloads = fetches;
+        download_blocks(state, &live, rng, &mut report, &mut progress).await?;
         // Done once the wallet has every key its gap limit needs and nothing new to look for.
         if state.required_key_count() as usize <= state.keys.len()
             && state.watched().is_subset(&scanned)

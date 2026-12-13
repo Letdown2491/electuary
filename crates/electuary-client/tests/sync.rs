@@ -21,6 +21,7 @@ use electuary_xsl::keys::MasterSeed;
 use electuary_xsl::params::{Network, BLOCK_REWARD};
 use electuary_xsl::pow::next_target_bits;
 use electuary_xsl::types::{Block, BlockHeader, Output, Transaction};
+use electuary_xsl::vault::{Cosigner, CosignerRole, Vault};
 use electuary_xsl::Hash32;
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
@@ -807,17 +808,12 @@ fn push_vault_block(chain: &mut Vec<Block>, to: Hash32) {
     block.header.merkle_root = Block::compute_merkle_root(&block.transactions);
 }
 
-#[test]
-fn imported_vaults_find_their_payments_and_keep_their_own_balance() {
-    use electuary_client::vault::{add_vault, backup_json, parse_vault};
-    use electuary_client::Account;
-    use electuary_xsl::vault::{Cosigner, CosignerRole, Vault};
-
-    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+/// A vault of `seed` and another cosigner, with 100 addresses.
+fn two_of_two(seed: &MasterSeed) -> Vault {
     // Real keys throughout: importing checks every one, as Scruple does.
     let ours = seed.vault_pool(0, 100, &|_| {});
     let theirs = MasterSeed::from_bytes([0x5a; 64]).vault_pool(0, 100, &|_| {});
-    let vault = Vault::new(
+    Vault::new(
         "Savings".into(),
         2,
         0,
@@ -836,7 +832,16 @@ fn imported_vaults_find_their_payments_and_keep_their_own_balance() {
             },
         ],
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn imported_vaults_find_their_payments_and_keep_their_own_balance() {
+    use electuary_client::vault::{add_vault, backup_json, parse_vault};
+    use electuary_client::Account;
+
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let vault = two_of_two(&seed);
 
     let mut chain = vec![NET.genesis_block()];
     push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
@@ -979,4 +984,158 @@ fn downloads_overlap_without_changing_the_result() {
             "/v1/page/13"
         ]
     );
+}
+
+#[test]
+fn a_sync_cut_off_anywhere_loses_nothing() {
+    use electuary_client::vault::add_vault;
+    use electuary_client::Account;
+    use std::future::Future;
+    use std::task::{Context, Waker};
+
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let key = |i| seed.key_at(i).address_hash();
+    let vault = two_of_two(&seed);
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, key(0), vec![]);
+    push_vault_block(&mut chain, vault.addr_hash_at(0));
+    let mut start = WalletState::new(NET);
+    add_vault(&mut start, vault.clone(), &seed).unwrap();
+    run(&mut start, &seed, &[Mock::new("honest", chain.clone())]).unwrap();
+
+    // While the wallet is away, payments arrive that are only found by widening the search,
+    // some of them in blocks before the payment that widens it.
+    push_block(&mut chain, key(42), vec![]);
+    push_vault_block(&mut chain, vault.addr_hash_at(60));
+    push_block(&mut chain, STRANGER, vec![]);
+    push_block(&mut chain, key(4), vec![]);
+    push_vault_block(&mut chain, vault.addr_hash_at(30));
+    for _ in 0..10 {
+        push_block(&mut chain, STRANGER, vec![]);
+    }
+    let slow = || Slow {
+        inner: Mock::new("slow", chain.clone()),
+        open: Cell::new(0),
+        most_open: Cell::new(0),
+    };
+    let balances = |s: &WalletState| {
+        let v = s.balance_in(Account::Vault(0)).unwrap();
+        let w = s.balance().unwrap();
+        (w.spendable + w.immature, v.spendable + v.immature)
+    };
+
+    let mut finished = false;
+    let mut resumed_downloads = 0;
+    for polls in (1..).step_by(31) {
+        let mut state = start.clone();
+        {
+            let server = slow();
+            let (opts, mut rng) = (opts(), ChaCha20Rng::from_seed([polls as u8; 32]));
+            let servers = std::slice::from_ref(&server);
+            let mut sync =
+                std::pin::pin!(sync(&mut state, &seed, servers, &opts, &mut rng, |_| {}));
+            let mut cx = Context::from_waker(Waker::noop());
+            finished = (0..polls).any(|_| sync.as_mut().poll(&mut cx).is_ready());
+        }
+        // What an app would do: save the wallet as it is, load it later, and sync again.
+        let saved = serde_json::to_string(&state).unwrap();
+        let mut state: WalletState = serde_json::from_str(&saved).unwrap();
+        let left: Vec<String> = state
+            .downloads
+            .iter()
+            .map(|(h, _)| format!("/v1/block/{}", hex::encode(state.hash_at(*h).unwrap())))
+            .collect();
+        let server = slow();
+        run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+        let what = format!("cut off after {polls} polls");
+        assert_eq!(state.txs.len(), 6, "{what}");
+        assert_eq!(
+            balances(&state),
+            (3 * BLOCK_REWARD, 3 * BLOCK_REWARD),
+            "{what}"
+        );
+        assert!(state.downloads.is_empty(), "{what}");
+        // The blocks and decoys left over are asked for again, before anything new.
+        let log = server.inner.log.borrow();
+        let blocks: Vec<&String> = log.iter().filter(|p| p.starts_with("/v1/block/")).collect();
+        assert!(blocks.len() >= left.len(), "{what}");
+        assert!(
+            blocks[..left.len()].iter().all(|b| left.contains(b)),
+            "{what}"
+        );
+        resumed_downloads += left.len();
+        if finished {
+            break;
+        }
+    }
+    assert!(finished && resumed_downloads > 0);
+}
+
+#[test]
+fn a_bad_filter_is_not_kept() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mine = seed.key_at(0).address_hash();
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, STRANGER, vec![]);
+    push_block(&mut chain, mine, vec![]);
+    // Pay someone else in the same block, whose address comes first in the filter, so the liar
+    // leaves out theirs and the wallet still downloads the block.
+    let block = chain.last_mut().unwrap();
+    let template = block.clone();
+    *block = (0..=255u8)
+        .map(|b| {
+            let mut block = template.clone();
+            block.transactions[0].outputs[0].amount -= 1_000_000;
+            block.transactions[0].outputs.insert(
+                0,
+                Output {
+                    addr_version: 1,
+                    addr_hash: [b; 32],
+                    amount: 1_000_000,
+                },
+            );
+            block.transactions[0].outputs.sort();
+            block.header.merkle_root = Block::compute_merkle_root(&block.transactions);
+            block
+        })
+        .find(|b| block_filter_elements(b)[0] != mine)
+        .unwrap();
+    push_block(&mut chain, mine, vec![]);
+
+    let mut liar = Mock::new("liar", chain.clone());
+    liar.omit_at = Some(2);
+    let mut state = WalletState::new(NET);
+    let err = run(&mut state, &seed, &[liar]).unwrap_err();
+    assert!(err.0.contains("lying"), "{err}");
+    // An app that saves the wallet anyway isn't stuck with the liar's filter.
+    assert_eq!(state.next_height(), 2);
+    run(&mut state, &seed, &[Mock::new("honest", chain)]).unwrap();
+    assert_eq!(state.txs.len(), 2);
+}
+
+/// Runs a vault through a normal sync, then one where a payment widens its address window and an
+/// earlier new block pays an address that only the wider window covers.
+#[test]
+fn a_synced_vault_finds_payments_past_its_window() {
+    use electuary_client::vault::add_vault;
+
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let vault = two_of_two(&seed);
+    let mut chain = vec![NET.genesis_block()];
+    push_vault_block(&mut chain, vault.addr_hash_at(0));
+    let mut state = WalletState::new(NET);
+    add_vault(&mut state, vault.clone(), &seed).unwrap();
+    run(&mut state, &seed, &[Mock::new("honest", chain.clone())]).unwrap();
+    assert_eq!(state.txs.len(), 1);
+
+    push_vault_block(&mut chain, vault.addr_hash_at(60));
+    push_vault_block(&mut chain, vault.addr_hash_at(30));
+    run(&mut state, &seed, &[Mock::new("honest", chain.clone())]).unwrap();
+    assert_eq!(state.txs.len(), 3);
+
+    // Version 0.2.0 missed the first of those. A wallet it saved finds it on the next sync.
+    state.txs.retain(|t| t.height != 2);
+    state.searched = None;
+    run(&mut state, &seed, &[Mock::new("honest", chain)]).unwrap();
+    assert_eq!(state.txs.len(), 3);
 }

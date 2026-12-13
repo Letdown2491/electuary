@@ -156,7 +156,19 @@ pub struct PendingTx {
     pub sent_at: u64,
 }
 
+/// How much of the chain a wallet has searched for its payments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Searched {
+    /// Every block below this height has had its filter checked...
+    pub height: u64,
+    /// ...for the first this many of the wallet's keys.
+    pub keys: u32,
+}
+
 /// Everything a wallet keeps between runs, apart from its seed.
+///
+/// It's safe to save at any time, including after a sync that failed or was dropped partway:
+/// the next one carries on from there.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WalletState {
     /// The network.
@@ -177,6 +189,15 @@ pub struct WalletState {
     /// Every block's filter, from [`WalletState::base`] to the synced tip.
     #[serde(with = "packed::blobs")]
     pub filters: Vec<Vec<u8>>,
+    /// How far the search for payments has got. `None` for a new wallet, and for ones saved by
+    /// versions that only kept finished syncs: they have searched everything they hold.
+    #[serde(default)]
+    pub searched: Option<Searched>,
+    /// Blocks still to download, as heights: matches (`true`) and their decoys. Kept so that a
+    /// sync that's interrupted asks for the same decoys again. With fresh ones each time, the
+    /// real matches would stand out as the blocks that keep coming back.
+    #[serde(default)]
+    pub downloads: Vec<(u64, bool)>,
     /// Confirmed transactions involving the wallet, ordered by position on the chain.
     pub txs: Vec<WalletTx>,
     /// Sent transactions waiting to confirm.
@@ -216,6 +237,8 @@ impl WalletState {
             birthday: None,
             block_hashes: Vec::new(),
             filters: Vec::new(),
+            searched: None,
+            downloads: Vec::new(),
             txs: Vec::new(),
             pending: Vec::new(),
             unconfirmed: Vec::new(),
@@ -554,6 +577,10 @@ impl WalletState {
         self.block_hashes.truncate(h);
         self.filters.truncate(h);
         self.txs.retain(|t| t.height < height);
+        self.downloads.retain(|(h, _)| *h < height);
+        if let Some(s) = &mut self.searched {
+            s.height = s.height.min(height);
+        }
     }
 }
 
