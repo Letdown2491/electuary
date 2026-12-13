@@ -158,31 +158,3 @@ jobs:
         with:
           name: electuary-android
           path: kotlin/build/repo
-
-  devnet-e2e:
-    name: Devnet end to end (node, server, wallets)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Install cmake and jq
-        run: sudo apt-get update && sudo apt-get install -y cmake jq
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-          cache: gradle
-
-      - name: Build the Kotlin bindings
-        run: kotlin/generate.sh --tests-only
-
-      - name: Run the devnet test
-        run: tools/devnet-e2e.sh
-
-      - name: Test the Kotlin bindings on a devnet of their own
-        run: KOTLIN=1 tools/devnet-e2e.sh

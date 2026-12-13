@@ -115,6 +115,8 @@ tools/devnet-e2e.sh   # runs a devnet node, a server and wallets end to end; als
 promtool check config deploy/monitoring/prometheus.yml   # the alert rules; needs Prometheus's promtool
 ```
 
+The last one mines blocks on a private test chain, so it doesn't run on GitHub, whose rules forbid mining. Run it before each release, and again with `KOTLIN=1` for the Android library.
+
 ## Security
 
 Please report vulnerabilities privately, as [`SECURITY.md`](./SECURITY.md) explains, not in a public issue.
