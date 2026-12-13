@@ -10,9 +10,11 @@ mod wipe;
 use std::sync::Arc;
 
 use electuary_client::checkpoints;
+use electuary_protocol::Fees;
 use electuary_xsl::address;
 use electuary_xsl::keys::phrase_from_entropy;
 use electuary_xsl::params;
+use futures_util::future::join_all;
 use rand_core::{OsRng, RngCore};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -237,16 +239,65 @@ pub struct FeeRates {
     pub priority: u64,
 }
 
-/// Ask a server for the going fee rates. It can answer anything, so show the user the fee they
-/// end up with.
+/// The highest rate [`fee_rates`] gives, whatever servers say.
+const MAX_FEE_RATE: u64 = 100;
+
+/// Ask the wallet's servers for the going fee rates. The lowest answers win, up to a cap of 100
+/// grains a byte, so that one server can't talk users into paying too much. Still show the user
+/// the fee they end up with.
 #[uniffi::export]
-pub async fn fee_rates(server: Arc<dyn Server>) -> Result<FeeRates, WalletError> {
-    let fees = electuary_client::server::status(&Remote(server))
-        .await?
-        .fees;
-    Ok(FeeRates {
-        minimum: fees.minimum,
-        normal: fees.normal,
-        priority: fees.priority,
+pub async fn fee_rates(servers: Vec<Arc<dyn Server>>) -> Result<FeeRates, WalletError> {
+    let servers: Vec<Remote> = servers.into_iter().map(Remote).collect();
+    let answers = join_all(servers.iter().map(electuary_client::server::status)).await;
+    let mut error = None;
+    let mut fees = Vec::new();
+    for answer in answers {
+        match answer {
+            Ok(status) => fees.push(status.fees),
+            Err(e) => error = Some(e),
+        }
+    }
+    lowest(&fees).ok_or_else(|| match error {
+        Some(e) => e.into(),
+        None => failed("the wallet has no servers"),
     })
+}
+
+fn lowest(fees: &[Fees]) -> Option<FeeRates> {
+    let least = |rate: fn(&Fees) -> u64| fees.iter().map(rate).min();
+    let minimum = least(|f| f.minimum)?.clamp(params::MIN_RELAY_FEE_PER_BYTE, MAX_FEE_RATE);
+    let normal = least(|f| f.normal)?.clamp(minimum, MAX_FEE_RATE);
+    let priority = least(|f| f.priority)?.clamp(normal, MAX_FEE_RATE);
+    Some(FeeRates {
+        minimum,
+        normal,
+        priority,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_server_can_raise_fees_alone() {
+        let rates = |all: &[(u64, u64, u64)]| {
+            let fees: Vec<Fees> = all
+                .iter()
+                .map(|&(minimum, normal, priority)| Fees {
+                    minimum,
+                    normal,
+                    priority,
+                })
+                .collect();
+            lowest(&fees).map(|f| (f.minimum, f.normal, f.priority))
+        };
+        assert_eq!(
+            rates(&[(50, 1 << 60, u64::MAX), (1, 3, 9)]),
+            Some((1, 3, 9))
+        );
+        assert_eq!(rates(&[(50, 1 << 60, u64::MAX)]), Some((50, 100, 100)));
+        assert_eq!(rates(&[(0, 0, 0)]), Some((1, 1, 1)));
+        assert_eq!(rates(&[]), None);
+    }
 }

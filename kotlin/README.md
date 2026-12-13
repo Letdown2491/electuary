@@ -37,7 +37,7 @@ val address = wallet.receiveAddress(Account.Main)
 val balance = wallet.balance(Account.Main).spendable  // in grains: 1 XSL is 100,000,000
 
 // Pay. Nothing is sent until submit.
-val payment = wallet.preparePayment(recipient, SendAmount.Exact(150_000_000uL), feeRates(servers[0]).normal)
+val payment = wallet.preparePayment(recipient, SendAmount.Exact(150_000_000uL), feeRates(servers).normal)
 if (userAccepts(payment.details())) wallet.submit(servers, payment)
 ```
 
@@ -70,6 +70,8 @@ Android can kill an app without warning, so save about every 15 seconds during a
 **Treat `Unsure` as "maybe sent".** If the connection drops while sending, nobody knows whether the payment got out. The wallet keeps it as pending. Sync to find out, or call `resubmit`, which can't pay twice. Never make a new payment in its place. Only `Refused` means it wasn't sent. An app that's cancelled or killed while sending should also treat the payment as "maybe sent", so save as soon as the app can.
 
 **Use two servers or more, run by different people.** The wallet compares them, and that's how it catches one that lies. After each sync, `report.agreed` lists the servers that agreed, so you can ask for another when there's only one. `checkServer` checks a server before the user adds it.
+
+**Don't call an unconfirmed payment received.** Until a payment is in a block, the wallet has only a server's word for it. Say that it's on its way.
 
 **Show the details, not the request.** Before anyone confirms, show what `details()` returns for a payment, and everything `reviewVaultPayment` returns for a vault payment, warnings included.
 
@@ -124,7 +126,7 @@ Decoys double the number of blocks downloaded, which is most of the difference b
 
 ## Follow along while the app is open
 
-To show payments within seconds, open a WebSocket to `wss://<server>/v1/stream` with your HTTP library, such as OkHttp, and pass each binary message to `onStreamMessage`. It says whether to do nothing, save and refresh, warn the user, or sync after a short random delay. Keep the delay, because it hides which message made the wallet sync. Close the socket when the app leaves the screen, and sync after reconnecting if the first message asks for it.
+To show payments within seconds, open a WebSocket to `wss://<server>/v1/stream` with your HTTP library, such as OkHttp, and pass each binary message to `onStreamMessage`. It says whether to do nothing, save and refresh, warn the user, or sync after a short random delay. Keep the delay, because it hides which message made the wallet sync. Close the socket when the app leaves the screen, and sync after reconnecting if the first message asks for it. Turn off redirects, and drop the connection if a message is over 1 MB, since no honest one is.
 
 ## Bring your own networking
 
@@ -134,6 +136,7 @@ To show payments within seconds, open a WebSocket to `wss://<server>/v1/stream` 
 - Throw `ServerException.Refused` for a 4xx status other than 429, and `ServerException.Failed` for everything else. A payment is only reported as not sent if every server refused it, so don't throw `Refused` for a lost connection.
 - When a server answers 429 or 503 with a `Retry-After` header, pause every request to that server for that long, then try again.
 - Try again if a connection drops while reading, but never repeat a `post` yourself.
+- Give up on an answer that takes minutes, however steadily it trickles in, and stop at once when the call is cancelled. The user may be waiting to pay.
 - Don't follow redirects, and don't send anything that identifies the phone or the user. Many HTTP clients name the phone's model in the `User-Agent` header.
 
 ## Build it

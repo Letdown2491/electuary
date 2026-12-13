@@ -15,6 +15,11 @@ use tokio_tungstenite::tungstenite::Message;
 const MAX_RESPONSE: usize = 32 << 20;
 /// The largest live-stream message the wallet accepts.
 const MAX_STREAM_MESSAGE: usize = 1 << 20;
+/// How long to wait for a live stream to open.
+const STREAM_CONNECT: Duration = Duration::from_secs(30);
+/// The longest silence on a live stream. Servers ping every 30 seconds, so after this the
+/// connection is dead, even if nothing said so.
+const STREAM_SILENCE: Duration = Duration::from_secs(120);
 
 pub struct HttpServer {
     base: String,
@@ -121,12 +126,14 @@ impl HttpServer {
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_STREAM_MESSAGE))
             .max_frame_size(Some(MAX_STREAM_MESSAGE));
-        let (mut ws, _) = tokio_tungstenite::connect_async_with_config(&url, Some(config), false)
+        let connect = tokio_tungstenite::connect_async_with_config(&url, Some(config), false);
+        let (mut ws, _) = tokio::time::timeout(STREAM_CONNECT, connect)
             .await
+            .map_err(|_| Error::new(format!("{url}: the server didn't answer")))?
             .map_err(|e| Error::new(format!("{url}: {e}")))?;
         let (tx, rx) = tokio::sync::mpsc::channel(256);
         tokio::spawn(async move {
-            while let Some(Ok(msg)) = ws.next().await {
+            while let Ok(Some(Ok(msg))) = tokio::time::timeout(STREAM_SILENCE, ws.next()).await {
                 // Pings are answered by the library; wallets send nothing else.
                 if let Message::Binary(bytes) = msg {
                     let Ok(m) = StreamMessage::from_bytes(&bytes) else {

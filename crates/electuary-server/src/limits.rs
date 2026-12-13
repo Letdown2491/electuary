@@ -208,8 +208,10 @@ pub fn stream_slot(
 ) -> Result<StreamSlot, Response> {
     let client = limits.client(peer, headers);
     let mut streams = limits.streams.lock().unwrap();
-    let n = streams.entry(client).or_insert(0);
-    if *n >= limits.config.max_streams_per_client {
+    if streams
+        .get(&client)
+        .is_some_and(|n| *n >= limits.config.max_streams_per_client)
+    {
         limits.refused.fetch_add(1, Ordering::Relaxed);
         return Err(too_many(
             Duration::from_secs(30),
@@ -226,7 +228,8 @@ pub fn stream_slot(
         )
             .into_response());
     }
-    *n += 1;
+    // Only now, so that a refused client leaves nothing behind.
+    *streams.entry(client).or_insert(0) += 1;
     Ok(StreamSlot {
         limits: limits.clone(),
         client,
@@ -312,6 +315,11 @@ mod tests {
         assert!(
             stream_slot(&limits, "10.0.0.8:1".parse().unwrap(), &none).is_err(),
             "total cap"
+        );
+        assert_eq!(
+            limits.streams.lock().unwrap().len(),
+            2,
+            "nothing kept for those refused"
         );
         drop(s1);
         assert!(stream_slot(&limits, peer, &none).is_ok());

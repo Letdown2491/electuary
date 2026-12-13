@@ -431,7 +431,6 @@ async fn sync_mempool(
             );
         }
         idx.batches.push((batch_id, txids));
-        idx.fees = idx.estimate_fees();
         idx.batch(batch_id)
     };
     if let Some(b) = batch {
@@ -499,7 +498,9 @@ pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: Cha
             }
             let changed = sync_mempool(&rpc, &index, &stream, &confirmed).await?;
             if changed || !confirmed.is_empty() {
-                index.write().unwrap().refresh_mempool();
+                let mut idx = index.write().unwrap();
+                idx.fees = idx.estimate_fees();
+                idx.refresh_mempool();
             }
             sync_alerts(&rpc, &index, &stream).await
         }

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use electuary_xsl::address::Address;
 use electuary_xsl::check::{check_spend, SpentCoin};
 use electuary_xsl::keys::MasterSeed;
-use electuary_xsl::params::{Network, DUST_FLOOR, MAX_TX_SIZE, MIN_RELAY_FEE_PER_BYTE};
+use electuary_xsl::params::{Network, DUST_FLOOR, MAX_TX_SIZE};
 use electuary_xsl::partial::{MultisigDescriptor, PartialInput, PartialSig, PartialTx, Progress};
 use electuary_xsl::types::{
     OutPoint, Output, SpentOutput, Transaction, ADDR_VERSION_V2, MAX_TX_IO, PK_LEN, SIG_LEN,
@@ -16,7 +16,7 @@ use electuary_xsl::Hash32;
 use rand_core::{CryptoRng, RngCore};
 use serde::{Deserialize, Serialize};
 
-use crate::send::Amount;
+use crate::send::{usable_rate, Amount};
 use crate::state::{Account, Spent, WalletState};
 use crate::Error;
 
@@ -386,7 +386,7 @@ pub fn propose(
     only: Option<&[OutPoint]>,
 ) -> Result<Proposal, Error> {
     let vault = &state.vaults[v].vault;
-    let rate = fee_rate.max(MIN_RELAY_FEE_PER_BYTE);
+    let rate = usable_rate(fee_rate);
     let amount = match amount {
         Amount::Exact(a) if a < DUST_FLOOR => {
             return Err(Error::new(format!(

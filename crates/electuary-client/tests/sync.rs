@@ -709,6 +709,15 @@ fn fee_bumps_keep_the_payment_and_pay_more() {
         sent_at: 0,
     });
 
+    // Amounts and fees too large to add up are refused, not wrapped around to small ones.
+    for (amount, rate) in [(u64::MAX - 200, 1), (30_000_000, u64::MAX / 2)] {
+        assert!(build_payment(&state, &seed, &to, Amount::Exact(amount), rate, &mut rng).is_err());
+    }
+    assert!(
+        electuary_client::build_bump(&state, &seed, &pay.tx.txid(), u64::MAX / 2, &mut rng)
+            .is_err()
+    );
+
     // History shows who was paid and what it cost, without the change.
     let (mined, sent) = (&state.history()[0], &state.history()[1]);
     assert_eq!((mined.fee, mined.paid[0].amount), (None, BLOCK_REWARD));
@@ -1454,6 +1463,16 @@ fn the_live_stream_updates_the_wallet() {
     assert_eq!(take(&mut state, evict()), Live::Changed);
     assert_eq!(take(&mut state, evict()), Live::Nothing);
     assert_eq!(state.balance().unwrap().incoming, 0);
+
+    // Only a lying server could pass on a payment of more coins than there will ever be.
+    let mut absurd = ours.clone();
+    absurd.outputs[0].amount = u64::MAX;
+    assert_eq!(take(&mut state, full(&absurd)), Live::Nothing);
+    absurd.outputs.push(absurd.outputs[0].clone());
+    assert_eq!(take(&mut state, full(&absurd)), Live::Nothing);
+    server.mempool.borrow_mut().push((7, vec![absurd]));
+    run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    assert_eq!(state.history().len(), 0);
 
     // A batch too big to send whole only says that something matched.
     let batch = [pay(STRANGER), ours.clone(), pay([9; 32])];

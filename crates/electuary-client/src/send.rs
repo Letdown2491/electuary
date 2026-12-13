@@ -87,6 +87,12 @@ pub(crate) fn sign_with_wallet(
     .map_err(Error::new)
 }
 
+/// A fee rate that's safe to calculate with: at least what nodes relay, and no higher than one
+/// that nobody could pay, so that sizes times rates always fit.
+pub(crate) fn usable_rate(fee_rate: u64) -> u64 {
+    fee_rate.clamp(MIN_RELAY_FEE_PER_BYTE, 1 << 40)
+}
+
 /// Build and sign a payment of `amount` to `to` at `fee_rate` grains per byte.
 pub fn build_payment(
     state: &WalletState,
@@ -96,7 +102,7 @@ pub fn build_payment(
     fee_rate: u64,
     rng: &mut (impl RngCore + CryptoRng),
 ) -> Result<Payment, Error> {
-    let fee_rate = fee_rate.max(MIN_RELAY_FEE_PER_BYTE);
+    let fee_rate = usable_rate(fee_rate);
     let spendable = spendable_coins(state)?;
 
     let recipient = |amount: u64| Output {
@@ -126,6 +132,11 @@ pub fn build_payment(
     };
 
     let total: u64 = spendable.iter().map(|(c, _)| c.spent.output.amount).sum();
+    let short = || {
+        Error::new(format!(
+            "not enough spendable funds: {total} grains available, plus the fee"
+        ))
+    };
     let (selected, outputs, amount, fee, change) = match amount {
         Amount::All => {
             let coins: Vec<Coin> = spendable.iter().map(|(c, _)| c.clone()).collect();
@@ -145,6 +156,9 @@ pub fn build_payment(
                 return Err(Error::new(format!(
                     "the smallest payment nodes relay is {DUST_FLOOR} grains"
                 )));
+            }
+            if amount > total {
+                return Err(short());
             }
             let mut coins: Vec<Coin> = Vec::new();
             let mut sum = 0u64;
@@ -170,11 +184,7 @@ pub fn build_payment(
                     break;
                 }
             }
-            let (outputs, fee, change) = chosen.ok_or_else(|| {
-                Error::new(format!(
-                    "not enough spendable funds: {total} grains available, plus the fee"
-                ))
-            })?;
+            let (outputs, fee, change) = chosen.ok_or_else(short)?;
             (coins, outputs, amount, fee, change)
         }
     };

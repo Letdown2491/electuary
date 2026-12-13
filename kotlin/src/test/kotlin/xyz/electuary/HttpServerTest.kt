@@ -115,6 +115,42 @@ class HttpServerTest {
     }
 
     @Test
+    fun stalledServersDontHoldTheWalletUp() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        serving({ x ->
+            if (x.requestURI.path == "/silent") {
+                release.await()
+            } else {
+                // A byte now and then keeps a connection from timing out.
+                x.sendResponseHeaders(200, 0)
+                runCatching {
+                    while (release.count > 0) {
+                        x.responseBody.write(0)
+                        x.responseBody.flush()
+                        Thread.sleep(50)
+                    }
+                }
+            }
+        }) { server ->
+            try {
+                // Cancelling works straight away, as when someone wants to pay during a sync.
+                val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).async { server.get("/silent") }
+                delay(500)
+                val start = System.nanoTime()
+                job.cancel()
+                job.join()
+                assertTrue(System.nanoTime() - start < 2_000_000_000)
+
+                server.longestAnswer = 1_000_000_000
+                val e = kotlinx.coroutines.withTimeout(10_000) { runCatching { server.get("/drip") }.exceptionOrNull() }
+                assertTrue("$e", e is ServerException.Failed)
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
+    @Test
     fun refusalsDifferFromFailures() {
         serving({ x ->
             when (x.requestURI.path) {

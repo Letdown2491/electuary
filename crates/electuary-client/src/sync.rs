@@ -889,6 +889,21 @@ async fn download_blocks<S: Server>(
     Ok(())
 }
 
+/// More grains than there will be for centuries.
+const IMPOSSIBLE: u64 = 1 << 53;
+
+/// Read a transaction from a mempool, if it involves any of `ours`. Nothing proves that these are
+/// real, so one that moves an impossible number of coins is left out. It could only come from a
+/// lying server, and would break the sums that balances and history are made of.
+fn unconfirmed_tx(raw: &[u8], ours: &HashSet<Hash32>) -> Option<Transaction> {
+    let tx = Transaction::from_bytes(raw).ok()?;
+    let total = tx
+        .outputs
+        .iter()
+        .fold(0u64, |sum, o| sum.saturating_add(o.amount));
+    (total < IMPOSSIBLE && involves(&tx, ours)).then_some(tx)
+}
+
 /// Find the wallet's unconfirmed transactions in `primary`'s mempool. Batches sent as filters
 /// are downloaded only when they match, from a random server, along with decoy batches.
 async fn scan_mempool<S: Server>(
@@ -949,11 +964,11 @@ async fn scan_mempool<S: Server>(
     let mut seen = HashSet::new();
     Ok(found
         .into_iter()
-        .filter(|raw| match Transaction::from_bytes(raw) {
-            Ok(tx) => {
-                involves(&tx, &ours) && !confirmed.contains(&tx.txid()) && seen.insert(tx.txid())
-            }
-            Err(_) => false,
+        .filter(|raw| {
+            unconfirmed_tx(raw, &ours).is_some_and(|tx| {
+                let txid = tx.txid();
+                !confirmed.contains(&txid) && seen.insert(txid)
+            })
         })
         .collect())
 }
@@ -1285,7 +1300,7 @@ pub fn match_batch(state: &WalletState, batch: &MempoolBatch) -> Result<BatchMat
         BatchBody::Full(txs) => {
             let found: Vec<Vec<u8>> = txs
                 .iter()
-                .filter(|raw| Transaction::from_bytes(raw).is_ok_and(|t| involves(&t, &ours)))
+                .filter(|raw| unconfirmed_tx(raw, &ours).is_some())
                 .cloned()
                 .collect();
             Ok(if found.is_empty() {

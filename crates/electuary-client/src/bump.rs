@@ -14,7 +14,7 @@ use electuary_xsl::Hash32;
 use rand_core::{CryptoRng, RngCore};
 
 use crate::key_hash;
-use crate::send::{sign_with_wallet, spendable_coins};
+use crate::send::{sign_with_wallet, spendable_coins, usable_rate};
 use crate::state::{Spent, WalletState};
 use crate::Error;
 
@@ -88,6 +88,7 @@ pub fn build_bump(
         .ok_or_else(|| Error::new("the pending transaction spends more than its coins"))?;
     let old_size = old.to_bytes().len() as u64;
     let old_txid = old.txid();
+    let fee_rate = usable_rate(fee_rate);
     let need = |size: usize| required_fee(fee_rate, old_fee, old_size, size as u64);
 
     // Strategy 1: shrink or drop the wallet's own change, keeping every other output.

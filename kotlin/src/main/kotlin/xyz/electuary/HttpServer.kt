@@ -7,15 +7,20 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
  * A [Server] over HTTPS, with nothing but the platform's own HTTP client.
  *
- * It waits out the pauses a busy server asks for, tries again when a connection drops, refuses redirects and oversized answers, and
- * doesn't tell the server what phone it's on. Write your own [Server] to use another HTTP client
+ * It waits out the pauses a busy server asks for, tries again when a connection drops, refuses
+ * redirects and answers that are too large or too slow, and doesn't tell the server what phone
+ * it's on. Write your own [Server] to use another HTTP client
  * or a proxy.
  *
  * @param url the server's address, such as `https://node1.electuary.xyz`
@@ -32,6 +37,9 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
     /** Whether the server has ever answered. If not, there's no point in trying it again. */
     @Volatile
     private var reached = false
+
+    /** Longest one answer can take to arrive, in nanoseconds. Shorter in tests. */
+    internal var longestAnswer = PATIENCE
 
     init {
         val uri = runCatching { URI(base) }.getOrNull()
@@ -62,7 +70,7 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
                 left = resumeAt.get() - System.nanoTime()
             }
             val answer = try {
-                withContext(Dispatchers.IO) { send(path, body) }
+                exchange(path, body)
             } catch (e: IOException) {
                 // Phones change networks and lose signal. Only reading is tried again: whether a
                 // payment got through is for the wallet to work out.
@@ -95,8 +103,20 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
 
     private class Answer(val status: Int, val retryAfter: Long?, val body: ByteArray)
 
-    private fun send(path: String, body: ByteArray?): Answer {
+    /** Make one request, and hang up if the caller stops waiting for it. */
+    private suspend fun exchange(path: String, body: ByteArray?): Answer = coroutineScope {
         val connection = URL(base + path).openConnection() as HttpURLConnection
+        val answer = async(Dispatchers.IO) { send(connection, body) }
+        try {
+            answer.await()
+        } catch (e: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) { connection.disconnect() }
+            throw e
+        }
+    }
+
+    private fun send(connection: HttpURLConnection, body: ByteArray?): Answer {
+        val deadline = System.nanoTime() + longestAnswer
         connection.connectTimeout = 15_000
         connection.readTimeout = 60_000
         connection.useCaches = false
@@ -113,7 +133,7 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
         val status = connection.responseCode
         val stream = if (status >= 400) connection.errorStream else connection.inputStream
         // Reading to the end lets the connection be used again.
-        val bytes = stream?.use(::readCapped) ?: ByteArray(0)
+        val bytes = stream?.use { readCapped(it, deadline) } ?: ByteArray(0)
         // Some versions of the platform's client pass off half an answer as a whole one.
         val expected = connection.contentLengthLong
         if (expected >= 0 && bytes.size.toLong() != expected) {
@@ -135,13 +155,14 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
         /** Far above the largest block. More is a server trying to exhaust the phone's memory. */
         const val MAX_ANSWER = 32 shl 20
 
-        fun readCapped(stream: InputStream): ByteArray {
+        fun readCapped(stream: InputStream, deadline: Long): ByteArray {
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(16_384)
             while (true) {
                 val n = stream.read(buffer)
                 if (n < 0) return out.toByteArray()
                 if (out.size() + n > MAX_ANSWER) throw IOException("the answer is far too large")
+                if (System.nanoTime() - deadline > 0) throw IOException("the answer is taking far too long")
                 out.write(buffer, 0, n)
             }
         }

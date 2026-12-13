@@ -88,7 +88,7 @@ class DevnetTest {
         assertEquals(2, a.history(Account.Main).count { it.coinbase })
 
         // Two payments made from the same coins: the second is refused, and not kept.
-        val fees = feeRates(server)
+        val fees = feeRates(servers)
         assertTrue("$fees", fees.minimum >= 1uL)
         val first = a.preparePayment(bAddress, SendAmount.Exact(XSL / 2uL), 1uL)
         val second = a.preparePayment(bAddress, SendAmount.All, 1uL)

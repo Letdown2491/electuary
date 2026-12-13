@@ -488,12 +488,12 @@ impl WalletState {
             let amount = c.output.amount;
             match (c.spent, c.outpoint) {
                 (Spent::Confirmed, _) => {}
-                (Spent::Pending, _) => b.outgoing += amount,
-                (Spent::No, None) => b.incoming += amount,
+                (Spent::Pending, _) => b.outgoing = b.outgoing.saturating_add(amount),
+                (Spent::No, None) => b.incoming = b.incoming.saturating_add(amount),
                 (Spent::No, Some(op)) if c.coinbase && tip + 1 < op.height + maturity => {
-                    b.immature += amount
+                    b.immature = b.immature.saturating_add(amount)
                 }
-                (Spent::No, Some(_)) => b.spendable += amount,
+                (Spent::No, Some(_)) => b.spendable = b.spendable.saturating_add(amount),
             }
         }
         Ok(b)
