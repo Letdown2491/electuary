@@ -1,0 +1,640 @@
+//! The wallet itself: opening, saving, syncing, receiving and paying.
+
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use electuary_client::checkpoints::release_checkpoints;
+use electuary_client::state::{KeyEntry, PendingTx, Spent};
+use electuary_client::{self as client, Amount, SyncOptions, WalletState};
+use electuary_xsl::address::{format_address, parse_address};
+use electuary_xsl::keys::MasterSeed;
+use electuary_xsl::params;
+use electuary_xsl::types::{Transaction, TxBump};
+use electuary_xsl::{hash_from_hex, Hash32};
+use futures_util::future::join_all;
+use rand_core::OsRng;
+use zeroize::Zeroizing;
+
+use crate::{failed, Network, ProgressListener, Remote, Server, ServerError, WalletError};
+
+/// Which of a wallet's balances to look at.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum Account {
+    /// The wallet's own addresses.
+    Main,
+    /// One of its vaults, by [`VaultInfo::id`](crate::VaultInfo::id).
+    Vault { id: String },
+}
+
+/// A balance, in grains. One XSL is 100,000,000 grains.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Balance {
+    /// Confirmed and spendable.
+    pub spendable: u64,
+    /// Mined but not yet mature.
+    pub immature: u64,
+    /// Unconfirmed payments coming in, including change from the wallet's own.
+    pub incoming: u64,
+    /// Confirmed coins that unconfirmed payments spend.
+    pub outgoing: u64,
+}
+
+/// One line of history.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HistoryEntry {
+    /// The transaction's id.
+    pub txid: String,
+    /// The block it's in, or null until it confirms.
+    pub height: Option<u64>,
+    /// Change in the balance, in grains. Negative for payments out, fee included.
+    pub net: i64,
+    /// Whether it's a mining reward.
+    pub coinbase: bool,
+}
+
+/// An unspent coin.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Coin {
+    /// Where it is on the chain, as `height:transaction:output`.
+    pub id: String,
+    /// Its value in grains.
+    pub amount: u64,
+    /// Whether it's a mining reward.
+    pub coinbase: bool,
+}
+
+/// How much to pay.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum SendAmount {
+    /// This many grains, with the fee on top.
+    Exact { grains: u64 },
+    /// Everything spendable, less the fee.
+    All,
+}
+
+impl From<SendAmount> for Amount {
+    fn from(a: SendAmount) -> Self {
+        match a {
+            SendAmount::Exact { grains } => Self::Exact(grains),
+            SendAmount::All => Self::All,
+        }
+    }
+}
+
+/// What a sync did.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncReport {
+    /// The newest block's height.
+    pub tip_height: u64,
+    /// Blocks replaced by a reorg.
+    pub reorged_blocks: u64,
+    /// Confirmed transactions the wallet didn't know.
+    pub new_txs: u64,
+    /// Unconfirmed transactions involving the wallet.
+    pub unconfirmed_txs: u64,
+    /// Things the user should hear about, such as servers that disagree or a double-spend.
+    pub warnings: Vec<String>,
+}
+
+/// What a payment does, to show before it's sent.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PaymentDetails {
+    /// The transaction's id.
+    pub txid: String,
+    /// The recipient's address.
+    pub address: String,
+    /// Grains the recipient gets.
+    pub amount: u64,
+    /// The fee in grains.
+    pub fee: u64,
+    /// Change back to the wallet, in grains.
+    pub change: u64,
+    /// The transaction's size in bytes.
+    pub size: u64,
+}
+
+/// A signed payment that hasn't been sent. Nothing happens until [`Wallet::submit`].
+#[derive(uniffi::Object)]
+pub struct Payment {
+    tx: Transaction,
+    details: PaymentDetails,
+}
+
+#[uniffi::export]
+impl Payment {
+    /// What it does.
+    pub fn details(&self) -> PaymentDetails {
+        self.details.clone()
+    }
+}
+
+/// What raising a fee does, to show before it's sent.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FeeBumpDetails {
+    /// The new transaction's id.
+    pub txid: String,
+    /// The id of the one it replaces.
+    pub replaces: String,
+    /// The old fee in grains.
+    pub old_fee: u64,
+    /// The new fee in grains.
+    pub fee: u64,
+    /// Extra coins it spends to cover the fee. With none, the fee comes out of the change.
+    pub added_coins: u64,
+}
+
+/// A signed fee increase that hasn't been sent. Nothing happens until [`Wallet::submit_bump`].
+#[derive(uniffi::Object)]
+pub struct FeeBump {
+    bump: TxBump,
+    old: Hash32,
+    details: FeeBumpDetails,
+}
+
+#[uniffi::export]
+impl FeeBump {
+    /// What it does.
+    pub fn details(&self) -> FeeBumpDetails {
+        self.details.clone()
+    }
+}
+
+/// A transaction that at least one server accepted.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Sent {
+    /// The transaction's id.
+    pub txid: String,
+    /// The servers that accepted it.
+    pub accepted_by: Vec<String>,
+    /// What went wrong with the others.
+    pub warnings: Vec<String>,
+}
+
+/// An open wallet. It holds the keys in memory until it's closed, and is safe to use from any
+/// thread.
+///
+/// Only one call can change the wallet at a time. The others fail with [`WalletError::Busy`],
+/// while calls that only read carry on with what was there before.
+#[derive(uniffi::Object)]
+pub struct Wallet {
+    pub(crate) seed: MasterSeed,
+    pub(crate) network: params::Network,
+    state: Mutex<WalletState>,
+    busy: AtomicBool,
+}
+
+/// A copy of the wallet's state to work on. Dropping it puts it back, however the work ended,
+/// so a cancelled sync keeps what it has done.
+pub(crate) struct Working<'a> {
+    wallet: &'a Wallet,
+    state: WalletState,
+}
+
+impl Deref for Working<'_> {
+    type Target = WalletState;
+    fn deref(&self) -> &WalletState {
+        &self.state
+    }
+}
+
+impl DerefMut for Working<'_> {
+    fn deref_mut(&mut self) -> &mut WalletState {
+        &mut self.state
+    }
+}
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        std::mem::swap(&mut *self.wallet.read(), &mut self.state);
+        self.wallet.busy.store(false, Ordering::Release);
+    }
+}
+
+impl Wallet {
+    pub(crate) fn read(&self) -> MutexGuard<'_, WalletState> {
+        // The state is only ever swapped whole, so it's good even if a holder panicked.
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Start changing the wallet.
+    pub(crate) fn work(&self) -> Result<Working<'_>, WalletError> {
+        if self.busy.swap(true, Ordering::Acquire) {
+            return Err(WalletError::Busy);
+        }
+        Ok(Working {
+            wallet: self,
+            state: self.read().clone(),
+        })
+    }
+
+    pub(crate) fn account(
+        &self,
+        state: &WalletState,
+        account: &Account,
+    ) -> Result<client::Account, WalletError> {
+        Ok(match account {
+            Account::Main => client::Account::Wallet,
+            Account::Vault { id } => client::Account::Vault(crate::vault::position(state, id)?),
+        })
+    }
+
+    /// Record `tx` as pending and send it. Used for the wallet's own payments and its vaults'.
+    pub(crate) async fn send(
+        &self,
+        servers: Vec<Arc<dyn Server>>,
+        tx: &Transaction,
+    ) -> Result<Sent, WalletError> {
+        need_servers(&servers)?;
+        let (txid, raw) = (tx.txid(), tx.to_bytes());
+        let mut state = self.work()?;
+        // Recorded first: if the app is stopped halfway, the payment may be out already.
+        if !is_pending(&state, &txid) {
+            state.pending.push(PendingTx {
+                raw: raw.clone(),
+                sent_at: now(),
+            });
+        }
+        let result = broadcast(&servers, "/v1/tx", &txid, &raw).await;
+        if matches!(result, Err(WalletError::Refused(_))) {
+            forget(&mut state, &txid);
+        }
+        result
+    }
+}
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+pub(crate) fn parse_txid(txid: &str) -> Result<Hash32, WalletError> {
+    hash_from_hex(txid.trim()).ok_or_else(|| failed("a transaction id is 64 hex characters"))
+}
+
+fn need_servers(servers: &[Arc<dyn Server>]) -> Result<(), WalletError> {
+    if servers.is_empty() {
+        return Err(failed("the wallet has no servers"));
+    }
+    Ok(())
+}
+
+fn is_pending(state: &WalletState, txid: &Hash32) -> bool {
+    pending_raw(state, txid).is_some()
+}
+
+fn pending_raw<'a>(state: &'a WalletState, txid: &Hash32) -> Option<&'a [u8]> {
+    state
+        .pending
+        .iter()
+        .find(|p| Transaction::from_bytes(&p.raw).is_ok_and(|t| t.txid() == *txid))
+        .map(|p| p.raw.as_slice())
+}
+
+/// Stop keeping a pending transaction. Returns whether it was there.
+fn forget(state: &mut WalletState, txid: &Hash32) -> bool {
+    let before = state.pending.len();
+    state
+        .pending
+        .retain(|p| !Transaction::from_bytes(&p.raw).is_ok_and(|t| t.txid() == *txid));
+    state.pending.len() != before
+}
+
+/// Post a transaction to every server at once.
+async fn broadcast(
+    servers: &[Arc<dyn Server>],
+    path: &str,
+    txid: &Hash32,
+    raw: &[u8],
+) -> Result<Sent, WalletError> {
+    let answers = join_all(
+        servers
+            .iter()
+            .map(|s| async move { (s.label(), s.post(path.to_string(), raw.to_vec()).await) }),
+    )
+    .await;
+    let mut sent = Sent {
+        txid: hex::encode(txid),
+        accepted_by: Vec::new(),
+        warnings: Vec::new(),
+    };
+    let mut all_refused = true;
+    for (label, answer) in answers {
+        match answer {
+            Ok(_) => sent.accepted_by.push(label),
+            Err(e) => {
+                all_refused &= matches!(e, ServerError::Refused { .. });
+                sent.warnings.push(format!("{label}: {e}"));
+            }
+        }
+    }
+    let why = sent.warnings.join("; ");
+    if !sent.accepted_by.is_empty() {
+        Ok(sent)
+    } else if all_refused {
+        Err(WalletError::Refused(format!(
+            "no server accepted the transaction, so it wasn't sent: {why}"
+        )))
+    } else {
+        Err(WalletError::Unsure(format!(
+            "no server confirmed it got the transaction, but it may have been sent: {why}"
+        )))
+    }
+}
+
+fn read_phrase(phrase: Vec<u8>) -> Result<MasterSeed, WalletError> {
+    let phrase = Zeroizing::new(phrase);
+    let text = std::str::from_utf8(&phrase)
+        .map_err(|_| WalletError::BadPhrase("the recovery phrase isn't text".into()))?;
+    // As people type it: any spacing, any case.
+    let mut words = Zeroizing::new(String::with_capacity(text.len()));
+    for word in text.split_whitespace() {
+        if !words.is_empty() {
+            words.push(' ');
+        }
+        words.extend(word.chars().flat_map(char::to_lowercase));
+    }
+    MasterSeed::from_phrase(&words).map_err(WalletError::BadPhrase)
+}
+
+#[uniffi::export]
+impl Wallet {
+    /// Make a wallet from a recovery phrase, as UTF-8 text.
+    ///
+    /// `birthday` is a block height from before the wallet's first payment. A new wallet uses
+    /// [`new_wallet_birthday`](crate::new_wallet_birthday). To restore one without knowing it,
+    /// leave it null, and the first sync checks every block.
+    #[uniffi::constructor]
+    pub fn create(
+        phrase: Vec<u8>,
+        network: Network,
+        birthday: Option<u64>,
+    ) -> Result<Arc<Self>, WalletError> {
+        let network = network.into();
+        let seed = read_phrase(phrase)?;
+        // A sync would add this too, but with it there from the start, `open` can always tell
+        // whether a phrase is the right one.
+        let first = KeyEntry {
+            index: 0,
+            pubkey: seed.key_at(0).pubkey,
+        };
+        Ok(Arc::new(Self {
+            seed,
+            network,
+            state: Mutex::new(WalletState {
+                birthday,
+                keys: vec![first],
+                ..WalletState::new(network)
+            }),
+            busy: AtomicBool::new(false),
+        }))
+    }
+
+    /// Open a wallet from its recovery phrase and what [`Wallet::save`] returned.
+    #[uniffi::constructor]
+    pub fn open(phrase: Vec<u8>, saved: Vec<u8>) -> Result<Arc<Self>, WalletError> {
+        let seed = read_phrase(phrase)?;
+        let state: WalletState = serde_json::from_slice(&saved).map_err(|_| {
+            failed("the saved wallet can't be read; it's damaged, or from a newer version")
+        })?;
+        let network = state.network()?;
+        let first = state
+            .keys
+            .first()
+            .ok_or_else(|| failed("the saved wallet is damaged: it has no keys"))?;
+        if seed.key_at(first.index).pubkey != first.pubkey {
+            return Err(WalletError::WrongPhrase);
+        }
+        Ok(Arc::new(Self {
+            seed,
+            network,
+            state: Mutex::new(state),
+            busy: AtomicBool::new(false),
+        }))
+    }
+
+    /// Everything the wallet knows except its recovery phrase, for the app to store. It can't
+    /// spend, but it does show every address and payment, so keep it private.
+    ///
+    /// Save after every sync, finished or not, and after every call that changes the wallet.
+    pub fn save(&self) -> Vec<u8> {
+        serde_json::to_vec(&*self.read()).expect("wallet state is always valid JSON")
+    }
+
+    /// The newest block the wallet holds, or null before its first sync.
+    pub fn tip_height(&self) -> Option<u64> {
+        self.read().tip_height()
+    }
+
+    /// Catch up with the chain. Give it every server the user has chosen, since comparing them
+    /// is what catches one that lies.
+    ///
+    /// Cancelling it, or losing the connection, loses nothing: the next sync carries on from
+    /// there. Run it on a background dispatcher, because it also does heavy computing.
+    pub async fn sync(
+        &self,
+        servers: Vec<Arc<dyn Server>>,
+        listener: Option<Arc<dyn ProgressListener>>,
+    ) -> Result<SyncReport, WalletError> {
+        need_servers(&servers)?;
+        let servers: Vec<Remote> = servers.into_iter().map(Remote).collect();
+        let options = SyncOptions {
+            now: now(),
+            decoys_per_match: 1,
+            checkpoints: release_checkpoints(self.network),
+        };
+        let mut state = self.work()?;
+        let report = client::sync(
+            &mut state,
+            &self.seed,
+            &servers,
+            &options,
+            &mut OsRng,
+            |p| {
+                if let Some(l) = &listener {
+                    l.on_progress(p.into());
+                }
+            },
+        )
+        .await?;
+        Ok(SyncReport {
+            tip_height: report.tip_height,
+            reorged_blocks: report.reorged_blocks,
+            new_txs: report.new_txs as u64,
+            unconfirmed_txs: report.unconfirmed_txs as u64,
+            warnings: report.warnings,
+        })
+    }
+
+    /// An account's balance.
+    pub fn balance(&self, account: Account) -> Result<Balance, WalletError> {
+        let state = self.read();
+        let b = state.balance_in(self.account(&state, &account)?)?;
+        Ok(Balance {
+            spendable: b.spendable,
+            immature: b.immature,
+            incoming: b.incoming,
+            outgoing: b.outgoing,
+        })
+    }
+
+    /// An account's transactions, oldest first.
+    pub fn history(&self, account: Account) -> Result<Vec<HistoryEntry>, WalletError> {
+        let state = self.read();
+        let entries = state.history_in(self.account(&state, &account)?);
+        entries
+            .into_iter()
+            .map(|e| {
+                Ok(HistoryEntry {
+                    txid: hex::encode(e.txid),
+                    height: e.height,
+                    net: e.net.try_into().map_err(failed)?,
+                    coinbase: e.coinbase,
+                })
+            })
+            .collect()
+    }
+
+    /// An account's confirmed, unspent coins.
+    pub fn coins(&self, account: Account) -> Result<Vec<Coin>, WalletError> {
+        let state = self.read();
+        let coins = state.coins_in(self.account(&state, &account)?);
+        Ok(coins
+            .into_iter()
+            .filter(|c| c.spent == Spent::No)
+            .filter_map(|c| {
+                let at = c.outpoint?;
+                Some(Coin {
+                    id: format!("{}:{}:{}", at.height, at.tx_index, at.out_index),
+                    amount: c.output.amount,
+                    coinbase: c.coinbase,
+                })
+            })
+            .collect())
+    }
+
+    /// The next address to be paid at. It stays the same until something pays it.
+    pub fn receive_address(&self, account: Account) -> Result<String, WalletError> {
+        let state = self.read();
+        let account = self.account(&state, &account)?;
+        let index = state
+            .next_unused_in(account, 0)
+            .ok_or_else(|| failed("every address in this vault has been used"))?;
+        let (version, hash) = match account {
+            client::Account::Vault(v) => (2, state.vaults[v].vault.addr_hash_at(index)),
+            client::Account::Wallet => (
+                1,
+                match state.keys.iter().find(|k| k.index == index) {
+                    Some(k) => k.addr_hash(),
+                    // Before the first sync, only the first key is stored.
+                    None => self.seed.key_at(index).address_hash(),
+                },
+            ),
+        };
+        Ok(format_address(self.network, version, &hash))
+    }
+
+    /// Build and sign a payment from the wallet's own coins, without sending it. Sync first.
+    pub fn prepare_payment(
+        &self,
+        address: String,
+        amount: SendAmount,
+        fee_rate: u64,
+    ) -> Result<Arc<Payment>, WalletError> {
+        let to = parse_address(address.trim(), self.network).map_err(failed)?;
+        let state = self.read().clone();
+        let p =
+            client::build_payment(&state, &self.seed, &to, amount.into(), fee_rate, &mut OsRng)?;
+        Ok(Arc::new(Payment {
+            details: PaymentDetails {
+                txid: hex::encode(p.tx.txid()),
+                address: format_address(self.network, to.version, &to.hash),
+                amount: p.amount,
+                fee: p.fee,
+                change: p.change,
+                size: p.tx.to_bytes().len() as u64,
+            },
+            tx: p.tx,
+        }))
+    }
+
+    /// Send a payment through every server.
+    ///
+    /// On [`WalletError::Refused`] it wasn't sent. On [`WalletError::Unsure`], or if the call is
+    /// cancelled, it may have been, so the wallet keeps it as pending: sync to find out, or use
+    /// [`Wallet::resubmit`].
+    pub async fn submit(
+        &self,
+        servers: Vec<Arc<dyn Server>>,
+        payment: Arc<Payment>,
+    ) -> Result<Sent, WalletError> {
+        self.send(servers, &payment.tx).await
+    }
+
+    /// Send a pending transaction again. This is always safe: it can't pay twice.
+    pub async fn resubmit(
+        &self,
+        servers: Vec<Arc<dyn Server>>,
+        txid: String,
+    ) -> Result<Sent, WalletError> {
+        need_servers(&servers)?;
+        let txid = parse_txid(&txid)?;
+        let raw = pending_raw(&self.read(), &txid)
+            .ok_or_else(|| failed("the wallet has no pending transaction with that id"))?
+            .to_vec();
+        broadcast(&servers, "/v1/tx", &txid, &raw).await
+    }
+
+    /// Transactions this wallet sent that haven't confirmed.
+    pub fn pending(&self) -> Vec<String> {
+        self.read()
+            .pending
+            .iter()
+            .filter_map(|p| Transaction::from_bytes(&p.raw).ok())
+            .map(|t| hex::encode(t.txid()))
+            .collect()
+    }
+
+    /// Stop keeping a pending transaction, so its coins can be spent again. This doesn't take it
+    /// back: if it reached the network, it can still confirm. Returns whether it was there.
+    pub fn forget_pending(&self, txid: String) -> Result<bool, WalletError> {
+        let txid = parse_txid(&txid)?;
+        Ok(forget(&mut *self.work()?, &txid))
+    }
+
+    /// Build and sign a higher fee for one of the wallet's pending payments, without sending it.
+    pub fn prepare_bump(&self, txid: String, fee_rate: u64) -> Result<Arc<FeeBump>, WalletError> {
+        let old = parse_txid(&txid)?;
+        let state = self.read().clone();
+        let b = client::build_bump(&state, &self.seed, &old, fee_rate, &mut OsRng)?;
+        Ok(Arc::new(FeeBump {
+            details: FeeBumpDetails {
+                txid: hex::encode(b.bump.tx.txid()),
+                replaces: hex::encode(old),
+                old_fee: b.old_fee,
+                fee: b.fee,
+                added_coins: b.added_coins as u64,
+            },
+            old,
+            bump: b.bump,
+        }))
+    }
+
+    /// Send a fee increase through every server. Unless one accepts it, the wallet goes on
+    /// treating the old payment as the pending one. On [`WalletError::Unsure`] either of them may
+    /// confirm, but never both.
+    pub async fn submit_bump(
+        &self,
+        servers: Vec<Arc<dyn Server>>,
+        bump: Arc<FeeBump>,
+    ) -> Result<Sent, WalletError> {
+        need_servers(&servers)?;
+        let mut state = self.work()?;
+        let txid = bump.bump.tx.txid();
+        let sent = broadcast(&servers, "/v1/bump", &txid, &bump.bump.to_bytes()).await?;
+        state.replace_pending(&bump.old, bump.bump.tx.to_bytes(), now());
+        Ok(sent)
+    }
+}

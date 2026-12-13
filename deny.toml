@@ -18,7 +18,8 @@ allow = [
     "Zlib",
     "CC0-1.0",
     "CDLA-Permissive-2.0",
-    # File-level copyleft, only for option-ext (through dirs), used unmodified.
+    # File-level copyleft, only for option-ext (through dirs) and UniFFI (electuary-mobile's
+    # bindings generator and runtime), both used unmodified.
     "MPL-2.0",
 ]
 confidence-threshold = 0.9

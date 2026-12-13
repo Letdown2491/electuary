@@ -4,6 +4,9 @@
 # set. Needs a Rust toolchain, cmake, a C++ compiler (for RandomX), curl and jq.
 #
 #   tools/devnet-e2e.sh
+#
+# With KOTLIN=1 it tests the Kotlin bindings instead of the command-line wallet, on a chain of their
+# own. That needs a JDK, the Android SDK, and kotlin/generate.sh to have been run.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -47,6 +50,15 @@ start_server() {
 start_server
 for _ in $(seq 60); do curl -sf http://127.0.0.1:8750/v1/status >/dev/null && break; sleep 0.5; done
 curl -sf http://127.0.0.1:8750/v1/status >/dev/null || die "the server didn't start"
+
+if [ "${KOTLIN:-0}" = 1 ]; then
+    step "the Kotlin bindings: receive, pay, raise a fee and share a vault"
+    (cd "$ROOT/kotlin" && ELECTUARY_DEVNET=http://127.0.0.1:8750 ELECTUARY_DEVNET_RPC=http://127.0.0.1:18332/ \
+        ELECTUARY_DEVNET_COOKIE="$WORK/node/.cookie" ELECTUARY_DEVNET_THREADS="$THREADS" \
+        ./gradlew --no-daemon testDebugUnitTest --tests '*DevnetTest*') || die "the Kotlin bindings failed"
+    echo "ok: the Kotlin bindings work against a real node"
+    exit
+fi
 
 export ELECTUARY_PASSWORD=devnet-test-password
 W() { "$E/electuary-wallet" --network devnet --wallet "$WORK/$1.wallet" "${@:2}"; }

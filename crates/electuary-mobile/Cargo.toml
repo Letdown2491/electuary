@@ -1,0 +1,45 @@
+[package]
+name = "electuary-mobile"
+description = "Kotlin bindings for electuary-client, made with UniFFI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+homepage.workspace = true
+# Released as an Android library, not on crates.io.
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+test = false
+
+[features]
+# Builds the tool that writes the Kotlin side.
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+async-trait = "0.1"
+electuary-client.workspace = true
+electuary-xsl.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+hex = "0.4"
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde_json = "1"
+thiserror = "2"
+# The generated Kotlin has to come from the same version as the library.
+uniffi = "=0.33.0"
+zeroize = "1"
+
+[dev-dependencies]
+pollster = "0.4"
+
+# The workspace forbids unsafe code, but UniFFI's generated glue needs it, and so does the
+# allocator in wipe.rs. Nothing else here may use it.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

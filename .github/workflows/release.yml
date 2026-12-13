@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag such as v0.1.0 to build the server and wallet for each platform, publish them on a
-# GitHub release with checksums, and push the server's container image for x86-64 and ARM64.
+# Push a tag such as v0.1.0 to build the server and wallet for each platform and the Android
+# library, publish them on a GitHub release with checksums, and push the server's container image for x86-64 and ARM64.
 # Write the release notes afterwards with `gh release edit <tag> --notes-file <file>`.
 #
 # Run it by hand (workflow_dispatch) for a dry run: it builds everything, image included, and
@@ -62,9 +62,38 @@ jobs:
           name: ${{ matrix.target }}
           path: electuary-*.tar.gz
 
+  android:
+    name: Android library
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Build and test
+        run: |
+          kotlin/generate.sh
+          cd kotlin
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+
+      - name: Package
+        run: cp kotlin/build/outputs/aar/*-release.aar "electuary-android-${GITHUB_REF_NAME//\//-}.aar"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: electuary-android
+          path: electuary-android-*.aar
+
   release:
     name: Publish the release
-    needs: [build, image]
+    needs: [build, image, android]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -75,7 +104,7 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
-        run: sha256sum electuary-*.tar.gz > SHA256SUMS
+        run: sha256sum electuary-*.tar.gz electuary-*.aar > SHA256SUMS
 
       - name: Create the release
         env:
@@ -83,7 +112,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "Electuary $GITHUB_REF_NAME" --generate-notes \
-            electuary-*.tar.gz SHA256SUMS
+            electuary-*.tar.gz electuary-*.aar SHA256SUMS
 
   crates:
     name: Publish the crates

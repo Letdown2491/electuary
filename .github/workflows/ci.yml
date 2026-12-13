@@ -129,6 +129,36 @@ jobs:
           cargo run --locked --release --manifest-path tools/scruple-compat/Cargo.toml --bin filter-vectors > /tmp/filters-v1.json
           diff -u docs/vectors/filters-v1.json /tmp/filters-v1.json
 
+  kotlin:
+    name: Kotlin bindings (Android library)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Build the native library and its Kotlin side
+        run: kotlin/generate.sh
+
+      - name: Test and package
+        working-directory: kotlin
+        run: ./gradlew --no-daemon testDebugUnitTest publish
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: electuary-android
+          path: kotlin/build/repo
+
   devnet-e2e:
     name: Devnet end to end (node, server, wallets)
     runs-on: ubuntu-latest
@@ -142,5 +172,17 @@ jobs:
       - name: Install cmake and jq
         run: sudo apt-get update && sudo apt-get install -y cmake jq
 
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Build the Kotlin bindings
+        run: kotlin/generate.sh --tests-only
+
       - name: Run the devnet test
         run: tools/devnet-e2e.sh
+
+      - name: Test the Kotlin bindings on a devnet of their own
+        run: KOTLIN=1 tools/devnet-e2e.sh

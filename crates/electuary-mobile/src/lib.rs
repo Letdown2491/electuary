@@ -1,0 +1,249 @@
+//! Kotlin bindings for [`electuary_client`], made with UniFFI.
+//!
+//! The app supplies networking through [`Server`] and stores what [`Wallet::save`] returns. The
+//! rules an app has to follow are in `kotlin/README.md`.
+
+mod vault;
+mod wallet;
+mod wipe;
+
+use std::sync::Arc;
+
+use electuary_client::checkpoints;
+use electuary_xsl::address;
+use electuary_xsl::keys::phrase_from_entropy;
+use electuary_xsl::params;
+use rand_core::{OsRng, RngCore};
+use zeroize::{Zeroize, Zeroizing};
+
+pub use vault::*;
+pub use wallet::*;
+
+#[global_allocator]
+static ALLOCATOR: wipe::Wiping = wipe::Wiping;
+
+uniffi::setup_scaffolding!("electuary");
+
+/// Why a call failed. The message is written for the user, and never holds the recovery phrase
+/// or a key.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum WalletError {
+    /// The recovery phrase isn't valid.
+    #[error("{0}")]
+    BadPhrase(String),
+    /// The recovery phrase is valid, but belongs to a different wallet than the saved one.
+    #[error("that recovery phrase belongs to a different wallet")]
+    WrongPhrase,
+    /// The wallet is syncing or being changed by another call. Wait, or cancel the sync.
+    #[error("the wallet is busy; wait for the sync to finish, or cancel it")]
+    Busy,
+    /// Every server refused the transaction, so it wasn't sent.
+    #[error("{0}")]
+    Refused(String),
+    /// No server confirmed it got the transaction, but one may have. Don't make a new payment
+    /// in its place: sync to find out, or send the same one again.
+    #[error("{0}")]
+    Unsure(String),
+    /// Anything else.
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl From<electuary_client::Error> for WalletError {
+    fn from(e: electuary_client::Error) -> Self {
+        Self::Failed(e.0)
+    }
+}
+
+fn failed(e: impl std::fmt::Display) -> WalletError {
+    WalletError::Failed(e.to_string())
+}
+
+/// Why a request to a server failed.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum ServerError {
+    /// The server answered, and said no: a 4xx status other than 429.
+    #[error("{reason}")]
+    Refused {
+        /// What it said.
+        reason: String,
+    },
+    /// Anything else: no connection, a timeout, a 429 or a 5xx status.
+    #[error("{reason}")]
+    Failed {
+        /// What went wrong.
+        reason: String,
+    },
+}
+
+// What UniFFI turns any other exception from the app's code into.
+impl From<uniffi::UnexpectedUniFFICallbackError> for ServerError {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Failed { reason: e.reason }
+    }
+}
+
+/// One Electuary server. The app implements this with its own HTTP client.
+///
+/// A sync makes up to 8 requests at once, and cancels the unfinished ones if it stops. When a
+/// server answers 429 or 503 with a `Retry-After` header, pause every request to that server for
+/// that long, then try again.
+#[uniffi::export(with_foreign)]
+#[async_trait::async_trait]
+pub trait Server: Send + Sync {
+    /// The server's name for messages, such as its URL.
+    fn label(&self) -> String;
+    /// `GET` a path such as `/v1/status`, and return the body of a successful answer.
+    async fn get(&self, path: String) -> Result<Vec<u8>, ServerError>;
+    /// `POST` a binary body to a path, and return the body of a successful answer.
+    async fn post(&self, path: String, body: Vec<u8>) -> Result<Vec<u8>, ServerError>;
+}
+
+/// An app's server, as the client library sees it.
+pub(crate) struct Remote(pub Arc<dyn Server>);
+
+impl Remote {
+    fn error(&self, e: ServerError) -> electuary_client::Error {
+        electuary_client::Error::new(format!("{}: {e}", self.0.label()))
+    }
+}
+
+impl electuary_client::Server for Remote {
+    fn label(&self) -> String {
+        self.0.label()
+    }
+
+    async fn get(&self, path: &str) -> Result<Vec<u8>, electuary_client::Error> {
+        let answer = self.0.get(path.to_string()).await;
+        answer.map_err(|e| self.error(e))
+    }
+
+    async fn post(&self, path: &str, body: &[u8]) -> Result<Vec<u8>, electuary_client::Error> {
+        let answer = self.0.post(path.to_string(), body.to_vec()).await;
+        answer.map_err(|e| self.error(e))
+    }
+}
+
+/// How far a sync has got.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum Progress {
+    /// Comparing servers.
+    Servers,
+    /// Downloading headers and filters.
+    Headers { done: u64, total: u64 },
+    /// Deriving keys, which is slow on phones.
+    Keys { done: u32, total: u32 },
+    /// Downloading blocks: real matches plus decoys.
+    Blocks { done: u64, total: u64 },
+    /// Checking unconfirmed transactions.
+    Mempool,
+}
+
+impl From<electuary_client::Progress> for Progress {
+    fn from(p: electuary_client::Progress) -> Self {
+        use electuary_client::Progress as P;
+        match p {
+            P::Servers => Self::Servers,
+            P::Headers { done, total } => Self::Headers { done, total },
+            P::Keys { done, total } => Self::Keys { done, total },
+            P::Blocks { done, total } => Self::Blocks {
+                done: done as u64,
+                total: total as u64,
+            },
+            P::Mempool => Self::Mempool,
+        }
+    }
+}
+
+/// Told how a long call is getting on. It can be called from several threads at once, so it
+/// should return quickly, and it mustn't throw or call the wallet.
+#[uniffi::export(with_foreign)]
+pub trait ProgressListener: Send + Sync {
+    /// Something moved on.
+    fn on_progress(&self, progress: Progress);
+}
+
+/// Which Scruple network a wallet is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Network {
+    /// The real one.
+    Mainnet,
+    /// The public test network.
+    Testnet,
+    /// A private network for tests.
+    Devnet,
+}
+
+impl From<Network> for params::Network {
+    fn from(n: Network) -> Self {
+        match n {
+            Network::Mainnet => Self::Mainnet,
+            Network::Testnet => Self::Testnet,
+            Network::Devnet => Self::Devnet,
+        }
+    }
+}
+
+/// Make a new 24-word recovery phrase, as UTF-8 text. Fill the array with zeros once it has been
+/// shown and stored.
+#[uniffi::export]
+pub fn new_phrase() -> Vec<u8> {
+    let mut entropy = Zeroizing::new([0u8; 32]);
+    OsRng.fill_bytes(&mut *entropy);
+    let mut phrase = phrase_from_entropy(&entropy);
+    let bytes = phrase.as_bytes().to_vec();
+    phrase.zeroize();
+    bytes
+}
+
+/// The birthday to give a wallet made now, so it skips blocks that can't concern it. Show it
+/// with the phrase: restoring with it is much faster.
+#[uniffi::export]
+pub fn new_wallet_birthday(network: Network) -> u64 {
+    checkpoints::new_wallet_birthday(network.into())
+}
+
+/// An address that has been read and checked.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AddressInfo {
+    /// The address in its usual form.
+    pub address: String,
+    /// Whether it belongs to a vault, rather than a single key.
+    pub vault: bool,
+}
+
+/// Check that `text` is an address on `network`, for example as someone types or scans it.
+#[uniffi::export]
+pub fn check_address(text: String, network: Network) -> Result<AddressInfo, WalletError> {
+    let a = address::parse_address(text.trim(), network.into()).map_err(failed)?;
+    Ok(AddressInfo {
+        address: address::format_address(network.into(), a.version, &a.hash),
+        vault: a.version == electuary_xsl::types::ADDR_VERSION_V2,
+    })
+}
+
+/// Going rates for fees, in grains a byte.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FeeRates {
+    /// The least nodes relay.
+    pub minimum: u64,
+    /// Enough for a block soon.
+    pub normal: u64,
+    /// Enough for the next block.
+    pub priority: u64,
+}
+
+/// Ask a server for the going fee rates. It can answer anything, so show the user the fee they
+/// end up with.
+#[uniffi::export]
+pub async fn fee_rates(server: Arc<dyn Server>) -> Result<FeeRates, WalletError> {
+    let fees = electuary_client::server::status(&Remote(server))
+        .await?
+        .fees;
+    Ok(FeeRates {
+        minimum: fees.minimum,
+        normal: fees.normal,
+        priority: fees.priority,
+    })
+}

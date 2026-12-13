@@ -24,9 +24,10 @@ Electrum-style servers keep an index of every address and answer questions about
 | `crates/electuary-client` | The wallet library: header sync, filter matching, block download, server comparison, transaction building, and making and cosigning multisig vaults. |
 | `crates/electuary-server` | The `electuary` server, which runs alongside a Scruple node. |
 | `crates/electuary-wallet` | `electuary-wallet`, the reference command-line wallet, built on `electuary-client`. |
+| `crates/electuary-mobile`, `kotlin` | The [Kotlin library](kotlin/README.md) for Android wallets, which wraps `electuary-client`. |
 | `tools/scruple-compat` | Tests `electuary-xsl` against the `scruple` crate and generates the filter test vectors. |
 
-All five crates are on [crates.io](https://crates.io/crates/electuary-client), with API documentation on [docs.rs](https://docs.rs/electuary-client). An app that wants to use Electuary servers needs only `electuary-client`; [Build on Electuary](https://electuary.xyz/build.html) covers what the library handles and what your app does.
+The first five crates are on [crates.io](https://crates.io/crates/electuary-client), with API documentation on [docs.rs](https://docs.rs/electuary-client). An app that wants to use Electuary servers needs only `electuary-client`; [Build on Electuary](https://electuary.xyz/build.html) covers what the library handles and what your app does.
 
 Specifications live in `docs/`. The compact block filter format is in [`docs/filters-v1.md`](./docs/filters-v1.md), and the protocol between servers and wallets is in [`docs/protocol-v1.md`](./docs/protocol-v1.md). Both have test vectors in `docs/vectors/`, each checked by an independent Python implementation in `tools/`.
 
