@@ -154,6 +154,11 @@ jobs:
         working-directory: kotlin
         run: ./gradlew --no-daemon testDebugUnitTest publish
 
+      # The release build runs R8, which breaks apps when the library's keep rules are wrong.
+      - name: Build the example app
+        working-directory: kotlin/example
+        run: ../gradlew --no-daemon lintDebug assembleDebug assembleRelease
+
       - uses: actions/upload-artifact@v7
         with:
           name: electuary-android
