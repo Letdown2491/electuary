@@ -12,7 +12,7 @@ publish = false
 [dependencies]
 electuary-client = { path = "../../crates/electuary-client" }
 electuary-xsl = { path = "../../crates/electuary-xsl" }
-pollster = "0.4"
 rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls"] }
 serde_json = "1"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+tokio = { version = "1", features = ["rt", "time"] }

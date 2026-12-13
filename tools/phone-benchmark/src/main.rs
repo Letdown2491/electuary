@@ -25,41 +25,80 @@ const USAGE: &str = "usage: phone-benchmark <test> [--server URL]
   restore-new    first sync of a wallet born after the newest checkpoint
   restore-full   first sync from the first block
   restore-busy   first sync of a wallet with a long history, borrowed from public addresses
+  restore-huge   the same, with 400 public addresses instead of 20
   catch-up       sync after a day (288 blocks) away
   blocks         download 50 random blocks";
 
 /// Blocks in a day at Scruple's five-minute target.
 const DAY: usize = 288;
-const MAX_RESPONSE: u64 = 32 << 20;
+
+/// Run the library's futures on this thread.
+fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
+    thread_local! {
+        static RUNTIME: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+    }
+    RUNTIME.with(|rt| rt.block_on(f))
+}
 
 struct Http {
     base: String,
-    agent: ureq::Agent,
+    client: reqwest::Client,
     received: Cell<u64>,
     requests: Cell<u32>,
+    slowed: Cell<u32>,
+    /// Requests open now, and when the first of them was sent.
+    open: Cell<(u32, Option<Instant>)>,
+    /// Time with at least one request open.
     waiting: Cell<Duration>,
 }
 
 impl Http {
     fn new(base: &str) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(60)))
-            .max_redirects(0)
-            .build()
-            .into();
         Self {
             base: base.trim_end_matches('/').into(),
-            agent,
+            client: reqwest::Client::builder()
+                .timeout(Duration::from_secs(60))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("an HTTP client"),
             received: Cell::new(0),
             requests: Cell::new(0),
+            slowed: Cell::new(0),
+            open: Cell::new((0, None)),
             waiting: Cell::new(Duration::ZERO),
         }
     }
 
+    /// `GET` a path, waiting and retrying when the server says to slow down.
+    async fn fetch(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let url = format!("{}{path}", self.base);
+        let error = |e: reqwest::Error| Error::new(format!("{path}: {e}"));
+        for _ in 0..4 {
+            let resp = self.client.get(&url).send().await.map_err(error)?;
+            self.requests.set(self.requests.get() + 1);
+            if resp.status() == 429 {
+                self.slowed.set(self.slowed.get() + 1);
+                let wait = resp.headers().get("retry-after");
+                let wait = wait.and_then(|v| v.to_str().ok()?.parse().ok());
+                tokio::time::sleep(Duration::from_secs(wait.unwrap_or(1))).await;
+                continue;
+            }
+            let body = resp.error_for_status().map_err(error)?;
+            let body = body.bytes().await.map_err(error)?;
+            self.received.set(self.received.get() + body.len() as u64);
+            return Ok(body.into());
+        }
+        Err(Error::new(format!("{path}: told to slow down too often")))
+    }
+
     fn report(&self) {
         println!(
-            "  network: {} requests, {:.1} KB received (bodies only), {:.2} s waiting",
+            "  network: {} requests ({} told to slow down), {:.1} KB received (bodies only), {:.2} s waiting",
             self.requests.get(),
+            self.slowed.get(),
             self.received.get() as f64 / 1e3,
             self.waiting.get().as_secs_f64()
         );
@@ -72,17 +111,16 @@ impl Server for Http {
     }
 
     async fn get(&self, path: &str) -> Result<Vec<u8>, Error> {
-        let start = Instant::now();
-        let body = self
-            .agent
-            .get(format!("{}{path}", self.base))
-            .call()
-            .and_then(|mut r| r.body_mut().with_config().limit(MAX_RESPONSE).read_to_vec())
-            .map_err(|e| Error::new(format!("{path}: {e}")))?;
-        self.waiting.set(self.waiting.get() + start.elapsed());
-        self.requests.set(self.requests.get() + 1);
-        self.received.set(self.received.get() + body.len() as u64);
-        Ok(body)
+        let (n, since) = self.open.get();
+        self.open
+            .set((n + 1, since.or_else(|| Some(Instant::now()))));
+        let answer = self.fetch(path).await;
+        let (n, since) = self.open.get();
+        self.open.set((n - 1, since.filter(|_| n > 1)));
+        if let (1, Some(since)) = (n, since) {
+            self.waiting.set(self.waiting.get() + since.elapsed());
+        }
+        answer
     }
 
     async fn post(&self, _: &str, _: &[u8]) -> Result<Vec<u8>, Error> {
@@ -112,7 +150,7 @@ fn timed_sync(what: &str, state: &mut WalletState, seed: &MasterSeed, http: &Htt
     let mut keys = Duration::ZERO;
     let mut making: Option<Instant> = None;
     let start = Instant::now();
-    let report = pollster::block_on(sync(
+    let report = block_on(sync(
         state,
         seed,
         std::slice::from_ref(http),
@@ -202,13 +240,13 @@ fn sign() {
     print_times("sign a one-coin payment", times);
 }
 
-/// The public keys that spend most often in 60 blocks spread over the chain: up to 20, busiest
-/// first. A wallet that holds them finds real blocks to download, without needing any coins.
-fn busy_keys(state: &WalletState, http: &Http) -> Vec<KeyEntry> {
+/// The public keys that spend most often in 60 blocks spread over the chain: up to `count`,
+/// busiest first. A wallet that holds them finds real blocks to download, without needing any coins.
+fn busy_keys(state: &WalletState, http: &Http, count: usize) -> Vec<KeyEntry> {
     let mut spends: HashMap<_, u32> = HashMap::new();
     for i in 0..60 {
         let hash = &state.block_hashes[i * state.block_hashes.len() / 60];
-        let raw = pollster::block_on(server::block(http, hash)).unwrap_or_else(|e| panic!("{e}"));
+        let raw = block_on(server::block(http, hash)).unwrap_or_else(|e| panic!("{e}"));
         let block = Block::from_bytes(&raw).expect("the server sends valid blocks");
         for auth in block.transactions.iter().flat_map(|t| &t.auth) {
             if let TxAuth::SingleSig { pubkey, .. } = auth {
@@ -219,7 +257,7 @@ fn busy_keys(state: &WalletState, http: &Http) -> Vec<KeyEntry> {
     let mut keys: Vec<_> = spends.into_iter().collect();
     keys.sort_by_key(|(pubkey, n)| (std::cmp::Reverse(*n), *pubkey));
     keys.into_iter()
-        .take(20)
+        .take(count)
         .zip(0..)
         .map(|((pubkey, _), index)| KeyEntry { index, pubkey })
         .collect()
@@ -257,11 +295,12 @@ fn main() {
             let saved = serde_json::to_vec(&state).expect("the state is plain data");
             println!("  saved wallet: {:.1} KB", saved.len() as f64 / 1e3);
         }
-        Some("restore-busy") => {
+        Some(test @ ("restore-busy" | "restore-huge")) => {
+            let count = if test == "restore-busy" { 20 } else { 400 };
             let seed = new_seed();
             timed_sync("(setting up)", &mut state, &seed, &http);
             let mut busy = WalletState::new(Network::Mainnet);
-            busy.keys = busy_keys(&state, &http);
+            busy.keys = busy_keys(&state, &http, count);
             timed_sync("restore, long history", &mut busy, &seed, &Http::new(url));
             println!("  {} transactions", busy.txs.len());
             print_times(
@@ -292,7 +331,7 @@ fn main() {
             let start = Instant::now();
             for _ in 0..50 {
                 let i = OsRng.next_u32() as usize % state.block_hashes.len();
-                pollster::block_on(server::block(&http, &state.block_hashes[i]))
+                block_on(server::block(&http, &state.block_hashes[i]))
                     .unwrap_or_else(|e| panic!("{e}"));
             }
             println!("50 blocks: {:.2} s", start.elapsed().as_secs_f64());
