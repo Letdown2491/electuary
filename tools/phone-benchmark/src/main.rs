@@ -49,6 +49,8 @@ struct Http {
     received: Cell<u64>,
     requests: Cell<u32>,
     slowed: Cell<u32>,
+    /// When the server last asked for a pause, the time it ends.
+    resume: Cell<Instant>,
     /// Requests open now, and when the first of them was sent.
     open: Cell<(u32, Option<Instant>)>,
     /// Time with at least one request open.
@@ -67,23 +69,26 @@ impl Http {
             received: Cell::new(0),
             requests: Cell::new(0),
             slowed: Cell::new(0),
+            resume: Cell::new(Instant::now()),
             open: Cell::new((0, None)),
             waiting: Cell::new(Duration::ZERO),
         }
     }
 
-    /// `GET` a path, waiting and retrying when the server says to slow down.
+    /// `GET` a path, pausing every request when the server says to slow down.
     async fn fetch(&self, path: &str) -> Result<Vec<u8>, Error> {
         let url = format!("{}{path}", self.base);
         let error = |e: reqwest::Error| Error::new(format!("{path}: {e}"));
-        for _ in 0..4 {
+        for _ in 0..60 {
+            tokio::time::sleep_until(self.resume.get().into()).await;
             let resp = self.client.get(&url).send().await.map_err(error)?;
             self.requests.set(self.requests.get() + 1);
             if resp.status() == 429 {
                 self.slowed.set(self.slowed.get() + 1);
                 let wait = resp.headers().get("retry-after");
                 let wait = wait.and_then(|v| v.to_str().ok()?.parse().ok());
-                tokio::time::sleep(Duration::from_secs(wait.unwrap_or(1))).await;
+                let resume = Instant::now() + Duration::from_secs(wait.unwrap_or(1));
+                self.resume.set(self.resume.get().max(resume));
                 continue;
             }
             let body = resp.error_for_status().map_err(error)?;
