@@ -126,6 +126,7 @@
         operator: typeof s.operator === 'string' ? s.operator : '',
         nip05: typeof s.nip05 === 'string' && /^[a-z0-9._-]+@[a-z0-9.-]+\.[a-z]+$/.test(s.nip05) ? s.nip05 : '',
         npub: typeof s.npub === 'string' && /^npub1[02-9ac-hj-np-z]{58}$/.test(s.npub) ? s.npub : '',
+        via: typeof s.via === 'string' && /^[A-Za-z0-9][A-Za-z0-9 .-]{0,29}$/.test(s.via) ? s.via : '',
       }));
   }
 
@@ -150,6 +151,7 @@
     const tr = el('tr');
     const name = el('td', 'board__server');
     name.append(el('span', 'board__host', label(r.server)));
+    if (r.server.via) name.append(el('span', 'board__operator', 'via ' + r.server.via));
     // Narrow screens hide the operator column, so a copy sits under the host for them alone.
     if (who(r.server)) {
       const stacked = el('span', 'board__operator board__operator--stacked', who(r.server));
@@ -198,6 +200,7 @@
       board.querySelector('[data-empty]').hidden = false;
       return;
     }
+    document.querySelector('[data-via]').hidden = !servers.some((s) => s.via);
     verdict.textContent = 'Checking the servers';
     verdict.hidden = false;
     let running = false;

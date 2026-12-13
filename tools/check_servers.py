@@ -4,7 +4,7 @@
 Every entry needs an https URL and an operator name. Where an entry gives an npub, it must be a
 valid one; where it gives a NIP-05 address, that address must resolve to the same key. Addresses
 on electuary.xyz are checked against site/.well-known/nostr.json in this checkout, so a pull
-request can add both at once. Exits non-zero on the first problem in each entry, listing them all.
+request can add both at once. `via` names a company the server's traffic passes through. Exits non-zero on the first problem in each entry, listing them all.
 """
 
 import json
@@ -84,9 +84,11 @@ def check(entry):
         return "url must be https://host"
     if not isinstance(entry.get("operator"), str) or not entry["operator"].strip():
         return "operator name is missing"
-    unknown = set(entry) - {"url", "operator", "nip05", "npub"}
+    unknown = set(entry) - {"url", "operator", "nip05", "npub", "via"}
     if unknown:
         return "unknown fields: " + ", ".join(sorted(unknown))
+    if "via" in entry and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .-]{0,29}", str(entry["via"])):
+        return "via must be a short company name"
     key = None
     if "npub" in entry:
         try:

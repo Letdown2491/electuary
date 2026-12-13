@@ -4,5 +4,12 @@
     "operator": "geek",
     "nip05": "geek@electuary.xyz",
     "npub": "npub1m2jphmdkskgnvwl5gplksl9e0zwv2sldqf9mwlpz6tyymz84g9fsqr3wgu"
+  },
+  {
+    "url": "https://electuary.ruxit.tech",
+    "operator": "alru",
+    "nip05": "alru@ruxit.tech",
+    "npub": "npub1sdu5mlj362e8vqvf079hxk477zhurhgf290e0f07yqevrervvcmqkwq2gl",
+    "via": "Cloudflare"
   }
 ]

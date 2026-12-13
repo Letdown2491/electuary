@@ -236,6 +236,7 @@
       const box = el('input'); box.type = 'checkbox'; box.value = server.url.replace(/\/+$/, '');
       const name = el('span', 'picker__host', S.label(server));
       if (S.who(server)) name.append(el('span', 'picker__op', S.who(server)));
+      if (server.via) name.append(el('span', 'picker__op', 'via ' + server.via));
       row.append(box, name);
       picker.append(row);
       box.addEventListener('change', () => render([...picker.querySelectorAll('input:checked')].map((b) => b.value)));
