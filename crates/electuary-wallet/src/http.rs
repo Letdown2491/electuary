@@ -1,10 +1,12 @@
 //! `Server` over HTTPS, and the live stream over WebSocket.
 
+use std::sync::Mutex;
 use std::time::Duration;
 
 use electuary_client::{Error, Server};
 use electuary_protocol::StreamMessage;
 use futures_util::StreamExt;
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -17,6 +19,8 @@ const MAX_STREAM_MESSAGE: usize = 1 << 20;
 pub struct HttpServer {
     base: String,
     client: reqwest::Client,
+    /// When the server last asked for a pause, the time it ends. Every request waits for it.
+    resume: Mutex<Instant>,
 }
 
 /// Whether `url` is usable as a server, with a warning to show if it's risky.
@@ -70,6 +74,7 @@ impl HttpServer {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("HTTP client"),
+            resume: Mutex::new(Instant::now()),
         }
     }
 
@@ -137,20 +142,25 @@ impl HttpServer {
     }
 }
 
-/// Times to retry a request the server asked us to slow down on.
-const RETRIES: usize = 3;
-/// Longest wait a server can ask for before the wallet gives up on it.
-const MAX_WAIT: u64 = 30;
+/// Longest pause a server can ask for before the wallet gives up on it.
+const MAX_WAIT: Duration = Duration::from_secs(30);
+/// Longest one request keeps retrying while the server asks for pauses.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 impl HttpServer {
     /// Send a request, waiting and retrying when the server answers 429 or 503 with a
-    /// Retry-After it can live with.
+    /// Retry-After it can live with. A sync has several requests open, so they all pause
+    /// together: if the rest carried on, they'd use up the server's allowance as it refilled
+    /// and leave this one waiting.
     async fn send(
         &self,
         path: &str,
         build: impl Fn() -> reqwest::RequestBuilder,
     ) -> Result<Vec<u8>, Error> {
-        for attempt in 0..=RETRIES {
+        let give_up = Instant::now() + PATIENCE;
+        loop {
+            let resume = *self.resume.lock().unwrap();
+            tokio::time::sleep_until(resume).await;
             let resp = build()
                 .send()
                 .await
@@ -161,15 +171,16 @@ impl HttpServer {
                 .get(reqwest::header::RETRY_AFTER)
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<u64>().ok())
+                .map(|w| Duration::from_secs(w.max(1)))
                 .filter(|w| *w <= MAX_WAIT);
             match wait {
-                Some(w) if busy && attempt < RETRIES => {
-                    tokio::time::sleep(Duration::from_secs(w.max(1))).await;
+                Some(w) if busy && Instant::now() + w < give_up => {
+                    let mut resume = self.resume.lock().unwrap();
+                    *resume = (*resume).max(Instant::now() + w);
                 }
                 _ => return self.finish(path, resp).await,
             }
         }
-        unreachable!("the last attempt always returns")
     }
 }
 
@@ -198,6 +209,70 @@ impl Server for HttpServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A server that refuses its first `refusals` requests, asking for a second's pause, and
+    /// the times every request reached it.
+    async fn busy_server(refusals: usize) -> (String, Arc<Mutex<Vec<Instant>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let arrivals = Arc::new(Mutex::new(Vec::new()));
+        let log = arrivals.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    while socket.read(&mut buf).await.is_ok_and(|n| n > 0) {
+                        let n = {
+                            let mut log = log.lock().unwrap();
+                            log.push(Instant::now());
+                            log.len()
+                        };
+                        let answer = if n > refusals {
+                            "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok"
+                        } else {
+                            "HTTP/1.1 429 Too Many Requests\r\nretry-after: 1\r\ncontent-length: 0\r\n\r\n"
+                        };
+                        if socket.write_all(answer.as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        (url, arrivals)
+    }
+
+    #[tokio::test]
+    async fn every_request_waits_out_a_pause() {
+        let (url, arrivals) = busy_server(1).await;
+        let server = HttpServer::new(&url);
+        let later = async {
+            // Sent once the first request has been refused.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            server.get("/v1/block/b").await
+        };
+        let (first, second) = tokio::join!(server.get("/v1/block/a"), later);
+        assert_eq!(
+            (first.unwrap(), second.unwrap()),
+            (b"ok".into(), b"ok".into())
+        );
+        let arrivals = arrivals.lock().unwrap();
+        assert_eq!(arrivals.len(), 3);
+        for a in &arrivals[1..] {
+            assert!(*a - arrivals[0] >= Duration::from_millis(950));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_restore_outlasts_repeated_pauses() {
+        let (url, arrivals) = busy_server(5).await;
+        let answer = HttpServer::new(&url).get("/v1/block/a").await;
+        assert_eq!(answer.unwrap(), b"ok");
+        assert_eq!(arrivals.lock().unwrap().len(), 6);
+    }
 
     #[test]
     fn urls_are_checked_and_plain_http_warned_about() {

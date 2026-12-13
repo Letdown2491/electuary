@@ -15,6 +15,8 @@ use electuary_xsl::params::{MAX_FUTURE_BLOCK_TIME, MEDIAN_TIME_SPAN};
 use electuary_xsl::pow::{next_target_bits, work_from_bits, LWMA_WINDOW, TARGET_BLOCK_TIME, U256};
 use electuary_xsl::types::{Block, BlockHeader, Transaction};
 use electuary_xsl::Hash32;
+use futures_util::future::try_join;
+use futures_util::stream::{self, StreamExt, TryStreamExt};
 use rand_core::RngCore;
 
 use crate::checkpoints::{starting_checkpoint, Checkpoint};
@@ -24,6 +26,12 @@ use crate::Error;
 
 /// How far back each sync re-checks the chain for reorgs.
 pub const REORG_WINDOW: u64 = 100;
+
+/// The most requests a sync has open at once. Nearly all the time a download takes is the round
+/// trip, so a few at a time is far quicker than one by one. It's below the 10 blocks a second
+/// that servers allow each client by default, so when a server says to slow down and every
+/// request pauses for a second, they can all go through afterwards.
+pub const MAX_REQUESTS: usize = 8;
 
 /// Settings for one sync.
 pub struct SyncOptions {
@@ -111,45 +119,88 @@ fn median(values: &[u64]) -> u64 {
     v[v.len() / 2]
 }
 
-/// Headers and filters for heights `start..=tip` from `primary`: whole bundles where they're
+/// One slice of the chain, as servers publish it.
+#[derive(Clone, Copy)]
+enum Slice {
+    /// The headers and filters of 1,000 blocks.
+    Bundle(u64),
+    /// Up to 100 blocks.
+    Page(u64),
+}
+
+/// The slices covering heights `start..=tip`, in height order: whole bundles where they're
 /// published and start on a bundle boundary, pages everywhere else.
+fn slices(start: u64, tip: u64) -> Vec<Slice> {
+    let bundles = published_bundles(tip);
+    let mut out = Vec::new();
+    let mut next = start;
+    while next <= tip {
+        if next.is_multiple_of(BUNDLE_SIZE) && next / BUNDLE_SIZE < bundles {
+            out.push(Slice::Bundle(next / BUNDLE_SIZE));
+            next += BUNDLE_SIZE;
+        } else {
+            let page = next / PAGE_SIZE;
+            out.push(Slice::Page(page));
+            next = (page + 1) * PAGE_SIZE;
+        }
+    }
+    out
+}
+
+/// Headers and filters for heights `start..=tip` from `primary`. Several slices download at
+/// once, but they're always asked for in height order, so every wallet's sync looks the same.
 async fn fetch_chain<S: Server>(
     primary: &S,
     start: u64,
     tip: u64,
     progress: &mut impl FnMut(Progress),
 ) -> Result<Vec<(BlockHeader, Vec<u8>)>, Error> {
-    let bundles = published_bundles(tip);
     let mut out: Vec<(BlockHeader, Vec<u8>)> = Vec::new();
-    let mut next = start;
-    while next <= tip {
-        progress(Progress::Headers {
-            done: next,
-            total: tip,
-        });
-        if next.is_multiple_of(BUNDLE_SIZE) && next / BUNDLE_SIZE < bundles {
-            let i = next / BUNDLE_SIZE;
-            let headers = server::header_bundle(primary, i).await?;
-            let filters = server::filter_bundle(primary, i).await?;
-            out.extend(headers.into_iter().zip(filters));
-        } else {
-            let p = next / PAGE_SIZE;
-            let page = server::page(primary, p).await?;
-            let skip = (next - p * PAGE_SIZE) as usize;
-            if page.entries.len() <= skip {
+    progress(Progress::Headers {
+        done: start,
+        total: tip,
+    });
+    // A bundle takes two requests, so half as many slices as requests.
+    let mut downloads = stream::iter(slices(start, tip))
+        .map(|slice| async move {
+            match slice {
+                Slice::Bundle(i) => {
+                    let (headers, filters) = try_join(
+                        server::header_bundle(primary, i),
+                        server::filter_bundle(primary, i),
+                    )
+                    .await?;
+                    Ok::<_, Error>((slice, headers.into_iter().zip(filters).collect()))
+                }
+                Slice::Page(p) => {
+                    let page = server::page(primary, p).await?;
+                    let entries = page.entries.into_iter().map(|e| (e.header, e.filter));
+                    Ok((slice, entries.collect::<Vec<_>>()))
+                }
+            }
+        })
+        .buffered(MAX_REQUESTS / 2);
+    while let Some((slice, entries)) = downloads.try_next().await? {
+        let next = start + out.len() as u64;
+        if let Slice::Page(p) = slice {
+            // The last page only has to reach the tip; the others must be full.
+            let end = ((p + 1) * PAGE_SIZE - 1).min(tip);
+            let has = p * PAGE_SIZE + entries.len() as u64;
+            if has <= end {
                 return Err(Error::new(format!(
-                    "{} sent page {p} without block {next}",
-                    primary.label()
+                    "{} sent page {p} without block {}",
+                    primary.label(),
+                    has.max(next)
                 )));
             }
-            out.extend(
-                page.entries
-                    .into_iter()
-                    .skip(skip)
-                    .map(|e| (e.header, e.filter)),
-            );
+            out.extend(entries.into_iter().skip((next - p * PAGE_SIZE) as usize));
+        } else {
+            out.extend(entries);
         }
-        next = start + out.len() as u64;
+        progress(Progress::Headers {
+            done: (start + out.len() as u64).min(tip),
+            total: tip,
+        });
     }
     out.truncate((tip + 1 - start) as usize);
     Ok(out)
@@ -630,13 +681,12 @@ fn pick<'a, S>(servers: &[&'a S], rng: &mut impl RngCore) -> &'a S {
     servers[rng.next_u32() as usize % servers.len()]
 }
 
-/// Download a block from a random server and check it against our header and filter.
-async fn fetch_block<S: Server>(
-    state: &WalletState,
-    servers: &[Live<'_, S>],
+/// Pick a random server that has the block at `height`.
+fn pick_for<'a, S>(
+    servers: &[Live<'a, S>],
     height: u64,
     rng: &mut impl RngCore,
-) -> Result<Block, Error> {
+) -> Result<&'a S, Error> {
     let candidates: Vec<&S> = servers
         .iter()
         .filter(|l| l.status.tip.height >= height)
@@ -645,7 +695,15 @@ async fn fetch_block<S: Server>(
     if candidates.is_empty() {
         return Err(Error::new(format!("no server has block {height}")));
     }
-    let server = pick(&candidates, rng);
+    Ok(pick(&candidates, rng))
+}
+
+/// Download a block from `server` and check it against our header and filter.
+async fn fetch_block<S: Server>(
+    state: &WalletState,
+    server: &S,
+    height: u64,
+) -> Result<Block, Error> {
     let (Some(hash), Some(filter)) = (state.hash_at(height), state.filter_at(height)) else {
         return Err(Error::new(format!(
             "the wallet doesn't hold block {height}"
@@ -666,31 +724,30 @@ fn involves(tx: &Transaction, ours: &HashSet<Hash32>) -> bool {
         || tx.auth.iter().any(|a| ours.contains(&a.addr_hash()))
 }
 
-/// Keep the transactions in `block` that pay or spend from `ours`, every address the wallet
-/// owns. Returns how many were new.
-fn take_wallet_txs(
-    state: &mut WalletState,
-    ours: &HashSet<Hash32>,
-    height: u64,
-    block: &Block,
-) -> usize {
-    let mut added = 0;
-    for (i, tx) in block.transactions.iter().enumerate() {
-        let known = state
-            .txs
-            .iter()
-            .any(|t| t.height == height && t.tx_index == i as u32);
-        if involves(tx, ours) && !known {
-            state.txs.push(WalletTx {
-                height,
-                tx_index: i as u32,
-                raw: tx.to_bytes(),
-            });
-            added += 1;
-        }
-    }
+/// The transactions in `block` that pay or spend from `ours`, every address the wallet owns.
+fn wallet_txs(ours: &HashSet<Hash32>, height: u64, block: &Block) -> Vec<WalletTx> {
+    (0..)
+        .zip(&block.transactions)
+        .filter(|(_, tx)| involves(tx, ours))
+        .map(|(tx_index, tx)| WalletTx {
+            height,
+            tx_index,
+            raw: tx.to_bytes(),
+        })
+        .collect()
+}
+
+/// Add `found` to the wallet's transactions. Returns how many were new.
+fn keep_txs(state: &mut WalletState, found: Vec<WalletTx>) -> usize {
+    let known: HashSet<(u64, u32)> = state.txs.iter().map(|t| (t.height, t.tx_index)).collect();
+    let before = state.txs.len();
+    state.txs.extend(
+        found
+            .into_iter()
+            .filter(|t| !known.contains(&(t.height, t.tx_index))),
+    );
     state.txs.sort_by_key(|t| (t.height, t.tx_index));
-    added
+    state.txs.len() - before
 }
 
 /// Find the wallet's unconfirmed transactions in `primary`'s mempool. Batches sent as filters
@@ -883,19 +940,36 @@ pub async fn sync<S: Server>(
         }
         // Built once a pass: keys are only derived above, and a vault can have 20,000 addresses.
         let ours = state.all_owned();
-        for (n, (height, real)) in fetches.iter().enumerate() {
-            progress(Progress::Blocks {
-                done: n,
-                total: fetches.len(),
-            });
-            let block = fetch_block(state, &live, *height, rng).await?;
-            if *real {
-                report.matched_blocks += 1;
-                report.new_txs += take_wallet_txs(state, &ours, *height, &block);
-            } else {
-                report.decoy_blocks += 1;
+        let total = fetches.len();
+        let picked: Vec<(u64, bool, &S)> = fetches
+            .into_iter()
+            .map(|(h, real)| Ok((h, real, pick_for(&live, h, rng)?)))
+            .collect::<Result<_, Error>>()?;
+        progress(Progress::Blocks { done: 0, total });
+        let mut found = Vec::new();
+        {
+            let (held, ours) = (&*state, &ours);
+            let mut downloads = stream::iter(picked)
+                .map(|(height, real, server)| async move {
+                    let block = fetch_block(held, server, height).await?;
+                    // Only a real match is searched; a decoy's contents are never looked at.
+                    Ok::<_, Error>(real.then(|| wallet_txs(ours, height, &block)))
+                })
+                .buffer_unordered(MAX_REQUESTS);
+            let mut done = 0;
+            while let Some(txs) = downloads.try_next().await? {
+                done += 1;
+                progress(Progress::Blocks { done, total });
+                match txs {
+                    Some(txs) => {
+                        report.matched_blocks += 1;
+                        found.extend(txs);
+                    }
+                    None => report.decoy_blocks += 1,
+                }
             }
         }
+        report.new_txs += keep_txs(state, found);
         // Done once the wallet has every key its gap limit needs and nothing new to look for.
         if state.required_key_count() as usize <= state.keys.len()
             && state.watched().is_subset(&scanned)

@@ -1,8 +1,10 @@
 //! Sync against in-memory servers, including ones that lie.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::task::Poll;
 
 use electuary_client::state::WalletState;
+use electuary_client::sync::MAX_REQUESTS;
 use electuary_client::Checkpoint;
 use electuary_client::{build_payment, sync, Amount, Error, Server, SyncOptions, SyncReport};
 use electuary_protocol::{
@@ -876,5 +878,105 @@ fn imported_vaults_find_their_payments_and_keep_their_own_balance() {
     assert_eq!(
         state.balance_in(account).unwrap().spendable,
         4 * BLOCK_REWARD
+    );
+}
+
+/// Serves a [`Mock`], but answers each request only after the wallet has had the chance to send
+/// more, and later requests sooner, so answers arrive out of order.
+struct Slow {
+    inner: Mock,
+    open: Cell<usize>,
+    most_open: Cell<usize>,
+}
+
+impl Server for Slow {
+    fn label(&self) -> String {
+        self.inner.label()
+    }
+
+    async fn get(&self, path: &str) -> Result<Vec<u8>, Error> {
+        self.open.set(self.open.get() + 1);
+        self.most_open
+            .set(self.most_open.get().max(self.open.get()));
+        let answer = self.inner.get(path).await;
+        let mut waits = 20 - self.open.get().min(19);
+        std::future::poll_fn(|cx| {
+            if waits == 0 {
+                return Poll::Ready(());
+            }
+            waits -= 1;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        })
+        .await;
+        self.open.set(self.open.get() - 1);
+        answer
+    }
+
+    async fn post(&self, path: &str, body: &[u8]) -> Result<Vec<u8>, Error> {
+        self.inner.post(path, body).await
+    }
+}
+
+#[test]
+fn downloads_overlap_without_changing_the_result() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mine = seed.key_at(0).address_hash();
+    let mut chain = vec![NET.genesis_block()];
+    for h in 1..1_350u64 {
+        let to = if h % 60 == 0 { mine } else { STRANGER };
+        push_block(&mut chain, to, vec![]);
+    }
+    let mut one_by_one = WalletState::new(NET);
+    let expected = run(
+        &mut one_by_one,
+        &seed,
+        &[Mock::new("honest", chain.clone())],
+    )
+    .unwrap();
+
+    let slow = Slow {
+        inner: Mock::new("slow", chain),
+        open: Cell::new(0),
+        most_open: Cell::new(0),
+    };
+    let mut state = WalletState::new(NET);
+    let report = run(&mut state, &seed, std::slice::from_ref(&slow)).unwrap();
+    assert_eq!(slow.most_open.get(), MAX_REQUESTS);
+    assert_eq!(slow.open.get(), 0);
+    assert_eq!(report.new_txs, 22);
+    assert_eq!(
+        (report.matched_blocks, report.decoy_blocks, report.new_txs),
+        (
+            expected.matched_blocks,
+            expected.decoy_blocks,
+            expected.new_txs
+        )
+    );
+    assert_eq!(
+        serde_json::to_string(&state).unwrap(),
+        serde_json::to_string(&one_by_one).unwrap()
+    );
+    // Slices of the chain are still asked for in height order, like every other wallet's.
+    let log = slow.inner.log.borrow();
+    let slices: Vec<&str> = log
+        .iter()
+        .map(String::as_str)
+        .filter(|p| {
+            ["/v1/headers", "/v1/filters", "/v1/page"]
+                .iter()
+                .any(|s| p.starts_with(s))
+        })
+        .collect();
+    assert_eq!(
+        slices,
+        [
+            "/v1/headers/0",
+            "/v1/filters/0",
+            "/v1/page/10",
+            "/v1/page/11",
+            "/v1/page/12",
+            "/v1/page/13"
+        ]
     );
 }

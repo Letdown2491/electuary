@@ -20,7 +20,12 @@ pub trait Server {
     /// A label for messages, such as the server's URL.
     fn label(&self) -> String;
     /// `GET` a path such as `/v1/status` and return the body. Any status other than success is
-    /// an error.
+    /// an error, except a 429 or 503 with a `Retry-After` header: long restores go over
+    /// servers' limits, so pause every request to that server for that long, then retry.
+    ///
+    /// A sync calls this again before earlier calls finish, up to
+    /// [`crate::sync::MAX_REQUESTS`] at once, and drops the unfinished ones if it fails. A
+    /// version that blocks its thread still works, but fetches one thing at a time.
     async fn get(&self, path: &str) -> Result<Vec<u8>, Error>;
     /// `POST` a binary body to a path and return the response body.
     async fn post(&self, path: &str, body: &[u8]) -> Result<Vec<u8>, Error>;
