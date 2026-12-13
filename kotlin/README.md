@@ -6,7 +6,7 @@ It's a wrapper around the Rust library [`electuary-client`](../crates/electuary-
 
 Nobody has independently audited this code. Don't trust it with real savings yet.
 
-The [example wallet](example/README.md) is a small app that puts everything below together.
+The example app, [Garner Wallet](example/README.md), is a small wallet that puts everything below together.
 
 ## Add it to an app
 
