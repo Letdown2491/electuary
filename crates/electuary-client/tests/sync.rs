@@ -5,8 +5,8 @@ use std::task::Poll;
 
 use electuary_client::state::WalletState;
 use electuary_client::sync::MAX_REQUESTS;
-use electuary_client::Checkpoint;
 use electuary_client::{build_payment, sync, Amount, Error, Server, SyncOptions, SyncReport};
+use electuary_client::{Checkpoint, KEEP_BLOCKS};
 use electuary_protocol::{
     encode_alerts, encode_checkpoints, encode_filter_bundle, encode_filter_header, encode_mempool,
     encode_tx_list, published_bundles, BatchBody, BlockEntry, DsProofAlert, Fees, MempoolBatch,
@@ -260,6 +260,7 @@ fn opts() -> SyncOptions {
         now: 4_000_000_000,
         decoys_per_match: 1,
         checkpoints: Vec::new(),
+        keep_blocks: KEEP_BLOCKS,
     }
 }
 
@@ -278,7 +279,7 @@ fn run_with<S: Server>(
     opts: &SyncOptions,
 ) -> Result<SyncReport, Error> {
     let mut rng = ChaCha20Rng::from_seed([5u8; 32]);
-    pollster::block_on(sync(state, seed, servers, opts, &mut rng, |_| {}))
+    pollster::block_on(sync(state, Some(seed), servers, opts, &mut rng, |_, _| {}))
 }
 
 const STRANGER: Hash32 = [0x55; 32];
@@ -1032,8 +1033,14 @@ fn a_sync_cut_off_anywhere_loses_nothing() {
             let server = slow();
             let (opts, mut rng) = (opts(), ChaCha20Rng::from_seed([polls as u8; 32]));
             let servers = std::slice::from_ref(&server);
-            let mut sync =
-                std::pin::pin!(sync(&mut state, &seed, servers, &opts, &mut rng, |_| {}));
+            let mut sync = std::pin::pin!(sync(
+                &mut state,
+                Some(&seed),
+                servers,
+                &opts,
+                &mut rng,
+                |_, _| {}
+            ));
             let mut cx = Context::from_waker(Waker::noop());
             finished = (0..polls).any(|_| sync.as_mut().poll(&mut cx).is_ready());
         }
@@ -1138,4 +1145,241 @@ fn a_synced_vault_finds_payments_past_its_window() {
     state.searched = None;
     run(&mut state, &seed, &[Mock::new("honest", chain)]).unwrap();
     assert_eq!(state.txs.len(), 3);
+}
+
+/// The heights of the blocks `server` was asked for, in order.
+fn blocks_asked(server: &Mock) -> Vec<u64> {
+    let blocks = server.blocks.borrow();
+    let hashes: Vec<String> = blocks
+        .iter()
+        .map(|b| hex::encode(b.header.block_hash()))
+        .collect();
+    let log = server.log.borrow();
+    log.iter()
+        .filter_map(|p| p.strip_prefix("/v1/block/"))
+        .map(|asked| hashes.iter().position(|h| h == asked).unwrap() as u64)
+        .collect()
+}
+
+/// `n` blocks paying a stranger.
+fn push_quiet(chain: &mut Vec<Block>, n: usize) {
+    for _ in 0..n {
+        push_block(chain, STRANGER, vec![]);
+    }
+}
+
+#[test]
+fn decoys_on_a_catch_up_come_from_the_blocks_it_covers() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    push_quiet(&mut chain, 420);
+    let mut start = WalletState::new(NET);
+    run(&mut start, &seed, &[Mock::new("honest", chain.clone())]).unwrap();
+    push_quiet(&mut chain, 5);
+    push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
+    push_quiet(&mut chain, 5);
+
+    for n in 0..20 {
+        let server = Mock::new("honest", chain.clone());
+        let mut state = start.clone();
+        let mut rng = ChaCha20Rng::from_seed([n; 32]);
+        let servers = std::slice::from_ref(&server);
+        let opts = opts();
+        let report = pollster::block_on(sync(
+            &mut state,
+            Some(&seed),
+            servers,
+            &opts,
+            &mut rng,
+            |_, _| {},
+        ));
+        assert_eq!(report.unwrap().decoy_blocks, 1);
+        let asked = blocks_asked(&server);
+        assert!(asked.contains(&426) && asked.len() == 2, "{asked:?}");
+        // The server saw this sync ask for pages from block 300 on.
+        assert!(asked.iter().all(|h| *h >= 300), "{asked:?}");
+    }
+}
+
+#[test]
+fn a_sync_with_nothing_new_asks_for_almost_nothing() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
+    push_quiet(&mut chain, 10);
+    let servers = [Mock::new("one", chain.clone()), Mock::new("two", chain)];
+    let mut state = WalletState::new(NET);
+    run(&mut state, &seed, &servers).unwrap();
+    for s in &servers {
+        s.log.borrow_mut().clear();
+    }
+    let report = run(&mut state, &seed, &servers).unwrap();
+    assert_eq!((report.tip_height, report.reorged_blocks), (11, 0));
+    let mut asked: Vec<String> = servers.iter().flat_map(|s| s.log.take()).collect();
+    asked.sort();
+    assert_eq!(
+        asked,
+        ["/v1/dsproofs", "/v1/mempool", "/v1/status", "/v1/status"]
+    );
+}
+
+#[test]
+fn a_wallet_syncs_without_its_seed_and_catches_up_with_it() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let addr = |i| seed.key_at(i).address_hash();
+    let mut chain = vec![NET.genesis_block()];
+    push_quiet(&mut chain, 3);
+    let mut state = WalletState::new(NET);
+    run(&mut state, &seed, &[Mock::new("honest", chain.clone())]).unwrap();
+    let keys = state.keys.len();
+
+    // Paid at an address it has, and at one it can only derive with the seed.
+    push_block(&mut chain, addr(60), vec![]);
+    push_block(&mut chain, addr(30), vec![]);
+    push_quiet(&mut chain, 300);
+    let server = [Mock::new("honest", chain)];
+    let opts = SyncOptions {
+        keep_blocks: 200,
+        ..opts()
+    };
+    for _ in 0..2 {
+        let mut rng = ChaCha20Rng::from_seed([5; 32]);
+        let synced = sync(&mut state, None, &server, &opts, &mut rng, |_, _| {});
+        assert!(pollster::block_on(synced).unwrap().needs_seed);
+        assert_eq!((state.txs.len(), state.keys.len()), (1, keys));
+        // The blocks still to be searched for the other addresses aren't dropped.
+        assert_eq!(state.base(), 0);
+    }
+
+    let report = run_with(&mut state, &seed, &server, &opts).unwrap();
+    assert!(!report.needs_seed);
+    assert_eq!(state.txs.len(), 2);
+    assert!(state.base() > 0);
+}
+
+#[test]
+fn old_blocks_are_dropped_once_searched() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mine = seed.key_at(0).address_hash();
+    let opts = SyncOptions {
+        keep_blocks: 200,
+        ..opts()
+    };
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, mine, vec![]);
+    push_quiet(&mut chain, 399);
+    let mut state = WalletState::new(NET);
+    let sync_to = |state: &mut WalletState, chain: &[Block]| {
+        let servers = [
+            Mock::new("one", chain.to_vec()),
+            Mock::new("two", chain.to_vec()),
+        ];
+        let report = run_with(state, &seed, &servers, &opts).unwrap();
+        assert_eq!(report.warnings, Vec::<String>::new());
+        *state = serde_json::from_str(&serde_json::to_string(state).unwrap()).unwrap();
+        report
+    };
+    sync_to(&mut state, &chain);
+    assert_eq!((state.base(), state.block_hashes.len()), (201, 200));
+    assert_eq!(state.balance().unwrap().spendable, BLOCK_REWARD);
+
+    // It goes on as before: new blocks, a deep reorg, and a fresh comparison of servers.
+    push_block(&mut chain, mine, vec![]);
+    push_quiet(&mut chain, 20);
+    sync_to(&mut state, &chain);
+    assert_eq!((state.base(), state.txs.len()), (201, 2));
+    chain.truncate(350);
+    for _ in 0..100 {
+        push_block_after(&mut chain, STRANGER, vec![], 290);
+    }
+    assert_eq!(sync_to(&mut state, &chain).reorged_blocks, 72);
+    assert_eq!((state.base(), state.txs.len()), (250, 1));
+
+    // A vault that may be older starts the search again from the first block.
+    push_vault_block(&mut chain, two_of_two(&seed).addr_hash_at(0));
+    electuary_client::add_vault(&mut state, two_of_two(&seed), &seed).unwrap();
+    sync_to(&mut state, &chain);
+    assert_eq!(state.txs.len(), 2);
+}
+
+#[test]
+fn a_killed_sync_resumes_from_the_last_state_it_reported() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    for i in 0..6 {
+        push_block(&mut chain, seed.key_at(2 * i).address_hash(), vec![]);
+        push_quiet(&mut chain, 5);
+    }
+    let mut reported: Vec<WalletState> = Vec::new();
+    let server = Mock::new("honest", chain.clone());
+    let mut rng = ChaCha20Rng::from_seed([5; 32]);
+    let mut state = WalletState::new(NET);
+    pollster::block_on(sync(
+        &mut state,
+        Some(&seed),
+        &[server],
+        &opts(),
+        &mut rng,
+        |_, changed| reported.extend(changed.cloned()),
+    ))
+    .unwrap();
+    assert!(reported.iter().any(|s| s.txs.len() == 3));
+    for mut s in reported {
+        run(&mut s, &seed, &[Mock::new("honest", chain.clone())]).unwrap();
+        assert_eq!(s.txs.len(), 6);
+    }
+}
+
+#[test]
+fn the_live_stream_updates_the_wallet() {
+    use electuary_client::live::{on_message, Live};
+    use electuary_protocol::StreamMessage;
+
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut rng = ChaCha20Rng::from_seed([5; 32]);
+    let mut chain = vec![NET.genesis_block()];
+    push_quiet(&mut chain, 3);
+    let server = Mock::new("honest", chain);
+    let mut state = WalletState::new(NET);
+    run(&mut state, &seed, std::slice::from_ref(&server)).unwrap();
+    let mut take = |state: &mut WalletState, m| on_message(state, &m, &mut rng).unwrap();
+
+    let welcome = |s: &Mock| {
+        StreamMessage::Welcome(Status::from_bytes(&s.serve("/v1/status").unwrap()).unwrap())
+    };
+    assert_eq!(take(&mut state, welcome(&server)), Live::Nothing);
+
+    let pay = |to: Hash32| Transaction {
+        coinbase_height: None,
+        inputs: Vec::new(),
+        outputs: vec![Output {
+            addr_version: 1,
+            addr_hash: to,
+            amount: 7_000,
+        }],
+        auth: Vec::new(),
+    };
+    let ours = pay(seed.key_at(0).address_hash());
+    let full = |t: &Transaction| StreamMessage::Mempool(server.batch(1, std::slice::from_ref(t)));
+    assert_eq!(take(&mut state, full(&pay(STRANGER))), Live::Nothing);
+    assert_eq!(take(&mut state, full(&ours)), Live::Changed);
+    assert_eq!(take(&mut state, full(&ours)), Live::Nothing);
+    assert_eq!(state.balance().unwrap().incoming, 7_000);
+    let evict = || StreamMessage::Evict(vec![ours.txid()]);
+    assert_eq!(take(&mut state, evict()), Live::Changed);
+    assert_eq!(take(&mut state, evict()), Live::Nothing);
+    assert_eq!(state.balance().unwrap().incoming, 0);
+
+    // A batch too big to send whole only says that something matched.
+    let batch = [pay(STRANGER), ours.clone(), pay([9; 32])];
+    let matched = StreamMessage::Mempool(server.batch(2, &batch));
+    assert!(matches!(take(&mut state, matched), Live::SyncIn(d) if d.as_secs() >= 2));
+    let reorg = StreamMessage::Reorg { fork_height: 2 };
+    assert!(matches!(take(&mut state, reorg), Live::SyncIn(d) if d.as_secs() >= 1));
+    // Reconnecting after missing a block.
+    push_block(&mut server.blocks.borrow_mut(), STRANGER, vec![]);
+    assert!(matches!(
+        take(&mut state, welcome(&server)),
+        Live::SyncIn(_)
+    ));
 }

@@ -35,6 +35,9 @@ pub enum WalletError {
     /// The recovery phrase is valid, but belongs to a different wallet than the saved one.
     #[error("that recovery phrase belongs to a different wallet")]
     WrongPhrase,
+    /// The wallet is locked, and this needs its keys.
+    #[error("the wallet is locked")]
+    Locked,
     /// The wallet is syncing or being changed by another call. Wait, or cancel the sync.
     #[error("the wallet is busy; wait for the sync to finish, or cancel it")]
     Busy,

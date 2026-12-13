@@ -12,6 +12,7 @@
 pub mod bump;
 pub mod checkpoints;
 pub mod cosign;
+pub mod live;
 pub mod pairing;
 pub mod send;
 pub mod server;
@@ -24,7 +25,9 @@ pub use checkpoints::{release_checkpoints, Checkpoint};
 pub use send::{build_payment, Amount, Payment};
 pub use server::Server;
 pub use state::{Account, Balance, HistoryEntry, WalletState};
-pub use sync::{alert_concerns, match_batch, sync, BatchMatch, Progress, SyncOptions, SyncReport};
+pub use sync::{
+    alert_concerns, match_batch, sync, BatchMatch, Progress, SyncOptions, SyncReport, KEEP_BLOCKS,
+};
 pub use vault::{add_vault, parse_vault, WalletVault};
 
 /// A wallet error, with a message meant for the user.

@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use electuary_client::checkpoints::release_checkpoints;
-use electuary_client::state::{KeyEntry, WalletTx};
+use electuary_client::state::{KeyEntry, Searched, WalletTx};
 use electuary_client::{
     build_payment, server, sync, Amount, Error, Progress, Server, SyncOptions, WalletState,
+    KEEP_BLOCKS,
 };
 use electuary_xsl::address::Address;
 use electuary_xsl::keys::MasterSeed;
@@ -26,11 +27,8 @@ const USAGE: &str = "usage: phone-benchmark <test> [--server URL]
   restore-full   first sync from the first block
   restore-busy   first sync of a wallet with a long history, borrowed from public addresses
   restore-huge   the same, with 400 public addresses instead of 20
-  catch-up       sync after a day (288 blocks) away
+  catch-up       sync after no time, an hour, a day and a week away, with and without payments
   blocks         download 50 random blocks";
-
-/// Blocks in a day at Scruple's five-minute target.
-const DAY: usize = 288;
 
 /// Run the library's futures on this thread.
 fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
@@ -147,6 +145,7 @@ fn options() -> SyncOptions {
             .as_secs(),
         decoys_per_match: 1,
         checkpoints: release_checkpoints(Network::Mainnet),
+        keep_blocks: KEEP_BLOCKS,
     }
 }
 
@@ -157,11 +156,11 @@ fn timed_sync(what: &str, state: &mut WalletState, seed: &MasterSeed, http: &Htt
     let start = Instant::now();
     let report = block_on(sync(
         state,
-        seed,
+        Some(seed),
         std::slice::from_ref(http),
         &options(),
         &mut OsRng,
-        |p| {
+        |p, _| {
             if let Some(t) = making.take() {
                 keys += t.elapsed();
             }
@@ -268,6 +267,19 @@ fn busy_keys(state: &WalletState, http: &Http, count: usize) -> Vec<KeyEntry> {
         .collect()
 }
 
+/// Make the wallet forget its last `blocks` blocks, as if it hadn't synced since.
+fn go_back(state: &mut WalletState, blocks: usize) {
+    let keep = state.block_hashes.len().saturating_sub(blocks);
+    state.block_hashes.truncate(keep);
+    state.filters.truncate(keep);
+    let height = state.next_height();
+    state.txs.retain(|t| t.height < height);
+    state.searched = Some(Searched {
+        height,
+        keys: state.keys.len() as u32,
+    });
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let url = args
@@ -324,11 +336,23 @@ fn main() {
         Some("catch-up") => {
             let seed = new_seed();
             timed_sync("(setting up)", &mut state, &seed, &http);
-            let keep = state.block_hashes.len().saturating_sub(DAY);
-            state.block_hashes.truncate(keep);
-            state.filters.truncate(keep);
-            // A fresh connection, as an app would open after a day.
-            timed_sync("catch up on a day", &mut state, &seed, &Http::new(url));
+            let mut busy = WalletState::new(Network::Mainnet);
+            busy.keys = busy_keys(&state, &http, 3);
+            timed_sync("(setting up)", &mut busy, &seed, &http);
+            for (wallet, what) in [(&state, "no payments"), (&busy, "payments")] {
+                for (blocks, away) in [
+                    (0, "no time"),
+                    (12, "an hour"),
+                    (288, "a day"),
+                    (2_016, "a week"),
+                ] {
+                    let mut state = wallet.clone();
+                    go_back(&mut state, blocks);
+                    // A fresh connection, as an app would open after that long.
+                    let what = format!("after {away}, {what}");
+                    timed_sync(&what, &mut state, &seed, &Http::new(url));
+                }
+            }
         }
         Some("blocks") => {
             timed_sync("(setting up)", &mut state, &new_seed(), &http);

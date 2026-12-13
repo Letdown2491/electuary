@@ -95,6 +95,21 @@ class DevnetTest {
         assertTrue("$refused", refused is WalletException.Refused)
         assertEquals(listOf(first.details().txid), a.pending())
 
+        // In the background, the other wallet stays locked. It finds payments all the same, and
+        // says it needs its phrase to look any further ahead.
+        Wallet.openLocked(b.save()).use { locked ->
+            assertTrue(locked.sync(servers, null).needsUnlock)
+            // The server lists new payments every few seconds.
+            withTimeout(30_000) {
+                while (locked.balance(Account.Main).incoming == 0uL) {
+                    kotlinx.coroutines.delay(500)
+                    locked.sync(servers, null)
+                }
+            }
+            assertEquals(XSL / 2uL, locked.balance(Account.Main).incoming)
+            assertTrue(locked.isLocked())
+        }
+
         // The other wallet sees it coming, and the sender raises its fee.
         b.sync(servers, null)
         assertEquals(XSL / 2uL, b.balance(Account.Main).incoming)

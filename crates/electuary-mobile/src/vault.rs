@@ -235,7 +235,7 @@ impl Wallet {
     /// again from the first block.
     pub fn import_vault(&self, text: String) -> Result<VaultInfo, WalletError> {
         let mut state = self.work()?;
-        let (v, _) = pairing::import(&mut state, &self.seed, self.network, text.trim())?;
+        let (v, _) = pairing::import(&mut state, &*self.seed()?, self.network, text.trim())?;
         Ok(self.vault_info(&state, v))
     }
 
@@ -273,7 +273,7 @@ impl Wallet {
         let progress = keys(listener, addresses);
         let s = pairing::create(
             &mut state,
-            &self.seed,
+            &*self.seed()?,
             self.network,
             new,
             &progress,
@@ -285,7 +285,7 @@ impl Wallet {
     /// Add a cosigner's reply to a vault this wallet is making.
     pub fn add_vault_reply(&self, reply: String) -> Result<ReplyAdded, WalletError> {
         let mut state = self.work()?;
-        let added = pairing::add_reply(&mut state, &self.seed, self.network, reply.trim())?;
+        let added = pairing::add_reply(&mut state, &*self.seed()?, self.network, reply.trim())?;
         Ok(match added {
             Added::Waiting { setup, .. } => ReplyAdded::Waiting {
                 setup: self.setup_info(&state.setups[setup])?,
@@ -327,7 +327,7 @@ impl Wallet {
         let progress = keys(listener, invite.pool_size);
         Ok(pairing::join(
             &mut state,
-            &self.seed,
+            &*self.seed()?,
             self.network,
             &invite,
             phone(label),
@@ -407,7 +407,7 @@ impl Wallet {
     pub fn sign_vault_payment(&self, payment: String) -> Result<VaultPayment, WalletError> {
         let mut state = self.work()?;
         let mut p = self.read_payment(&state, &payment)?;
-        cosign::sign(&state, &self.seed, &mut p, &mut OsRng)?;
+        cosign::sign(&state, &*self.seed()?, &mut p, &mut OsRng)?;
         cosign::remember(&mut state, &p);
         self.describe(&state, &p)
     }

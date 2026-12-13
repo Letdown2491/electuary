@@ -83,6 +83,47 @@ class WalletTest {
     }
 
     @Test
+    fun lockedWalletsCannotUseTheirKeys() {
+        val saved = wallet(PHRASE_A).use { it.save() }
+        Wallet.openLocked(saved).use { wallet ->
+            assertTrue(wallet.isLocked())
+            // Its first address is stored, so it can still be paid.
+            val address = wallet.receiveAddress(Account.Main)
+            assertEquals(0uL, wallet.balance(Account.Main).spendable)
+            assertThrows(WalletException.Locked::class.java) {
+                wallet.preparePayment(address, SendAmount.All, 1uL)
+            }
+            assertThrows(WalletException.Locked::class.java) {
+                wallet.createVault("Savings", 2u, 2u, "a", 2u, null)
+            }
+            assertThrows(WalletException.WrongPhrase::class.java) {
+                wallet.unlock(PHRASE_B.toByteArray())
+            }
+            assertTrue(wallet.isLocked())
+            wallet.unlock(PHRASE_A.toByteArray())
+            assertFalse(wallet.isLocked())
+            // It has no coins, but now it gets as far as looking for some.
+            assertThrows(WalletException.Failed::class.java) {
+                wallet.preparePayment(address, SendAmount.All, 1uL)
+            }
+            wallet.lock()
+            assertTrue(wallet.isLocked())
+        }
+    }
+
+    @Test
+    fun streamMessagesSayWhatToDo() {
+        wallet(PHRASE_A).use { wallet ->
+            // A reorg from block 2, as docs/protocol-v1.md encodes it.
+            val action = wallet.onStreamMessage(byteArrayOf(1, 3, 2))
+            assertTrue("$action", action is StreamAction.Sync && action.afterMs in 1_000uL..5_000uL)
+            // A kind this version doesn't know.
+            assertEquals(StreamAction.Nothing, wallet.onStreamMessage(byteArrayOf(1, 99)))
+            assertThrows(WalletException.Failed::class.java) { wallet.onStreamMessage(ByteArray(0)) }
+        }
+    }
+
+    @Test
     fun twoWalletsMakeAVault() {
         wallet(PHRASE_A).use { a ->
             wallet(PHRASE_B).use { b ->

@@ -156,7 +156,7 @@ Wallets take the lowest `normal` rate among the servers they use, and MUST NOT g
 
 These are what keep a server from learning which addresses a wallet owns. Wallets SHOULD follow all of them:
 
-- **Decoys.** For every block or mempool batch downloaded because of a real match, download at least one decoy chosen at random from the range being synced, and treat it exactly like a real one.
+- **Decoys.** For every block or mempool batch downloaded because of a real match, download at least one decoy chosen at random from the range being synced, and treat it exactly like a real one. That range is the blocks whose headers and filters this sync requested. Servers can see it, so a decoy from outside it gives the real match away.
 - **Spread requests.** Fetch blocks from servers chosen at random, and preferably not from the server whose stream the wallet follows. Spread downloads over a random delay of a few seconds rather than fetching a match the moment it's found.
 - **Same order as everyone.** Fetch bundles and pages in height order, so a wallet's sync looks like every other wallet's.
 - **Submitting.** Submit each transaction to at least two servers, preferably not the ones used for downloads, and watch the stream for it.

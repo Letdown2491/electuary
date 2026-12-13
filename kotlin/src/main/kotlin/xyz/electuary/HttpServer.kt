@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 /**
  * A [Server] over HTTPS, with nothing but the platform's own HTTP client.
  *
- * It waits out the pauses a busy server asks for, refuses redirects and oversized answers, and
+ * It waits out the pauses a busy server asks for, tries again when a connection drops, refuses redirects and oversized answers, and
  * doesn't tell the server what phone it's on. Write your own [Server] to use another HTTP client
  * or a proxy.
  *
@@ -28,6 +28,10 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
 
     /** When the server last asked for a pause, the [System.nanoTime] it ends at. */
     private val resumeAt = AtomicLong(System.nanoTime())
+
+    /** Whether the server has ever answered. If not, there's no point in trying it again. */
+    @Volatile
+    private var reached = false
 
     init {
         val uri = runCatching { URI(base) }.getOrNull()
@@ -48,6 +52,7 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
 
     private suspend fun request(path: String, body: ByteArray?): ByteArray {
         val giveUp = System.nanoTime() + PATIENCE
+        var drops = 0
         while (true) {
             // Requests overlap, so they all wait here. If the rest carried on, they'd use up the
             // server's allowance as it refilled and leave this one waiting.
@@ -59,8 +64,16 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
             val answer = try {
                 withContext(Dispatchers.IO) { send(path, body) }
             } catch (e: IOException) {
+                // Phones change networks and lose signal. Only reading is tried again: whether a
+                // payment got through is for the wallet to work out.
+                val again = reached && drops < RETRY_DELAYS.size && System.nanoTime() - giveUp < 0
+                if (body == null && again) {
+                    delay(RETRY_DELAYS[drops++])
+                    continue
+                }
                 throw ServerException.Failed(e.message ?: "the connection failed")
             }
+            reached = true
             if (answer.status in 200..299) return answer.body
 
             val busy = answer.status == 429 || answer.status == 503
@@ -101,6 +114,11 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
         val stream = if (status >= 400) connection.errorStream else connection.inputStream
         // Reading to the end lets the connection be used again.
         val bytes = stream?.use(::readCapped) ?: ByteArray(0)
+        // Some versions of the platform's client pass off half an answer as a whole one.
+        val expected = connection.contentLengthLong
+        if (expected >= 0 && bytes.size.toLong() != expected) {
+            throw IOException("the connection dropped halfway through an answer")
+        }
         return Answer(status, connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull(), bytes)
     }
 
@@ -108,8 +126,11 @@ public class HttpServer(url: String, allowUnencrypted: Boolean = false) : Server
         /** Longest pause a server can ask for before the wallet gives up on it. */
         const val MAX_PAUSE_SECONDS = 30L
 
-        /** Longest one request keeps trying while the server asks for pauses, in nanoseconds. */
+        /** Longest one request keeps trying, in nanoseconds. */
         const val PATIENCE = 120_000_000_000L
+
+        /** How long to wait before each new try after a dropped connection, in milliseconds. */
+        val RETRY_DELAYS = longArrayOf(500, 2_000, 5_000)
 
         /** Far above the largest block. More is a server trying to exhaust the phone's memory. */
         const val MAX_ANSWER = 32 shl 20

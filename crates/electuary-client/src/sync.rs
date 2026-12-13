@@ -15,7 +15,7 @@ use electuary_xsl::params::{MAX_FUTURE_BLOCK_TIME, MEDIAN_TIME_SPAN};
 use electuary_xsl::pow::{next_target_bits, work_from_bits, LWMA_WINDOW, TARGET_BLOCK_TIME, U256};
 use electuary_xsl::types::{Block, BlockHeader, Transaction};
 use electuary_xsl::Hash32;
-use futures_util::future::try_join;
+use futures_util::future::{join, join_all, try_join};
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use rand_core::RngCore;
 
@@ -42,7 +42,13 @@ pub struct SyncOptions {
     pub decoys_per_match: u32,
     /// Blocks the chain must pass through: [`crate::checkpoints::release_checkpoints`] for the wallet's network.
     pub checkpoints: Vec<Checkpoint>,
+    /// How many recent blocks to keep hashes and filters for, normally [`KEEP_BLOCKS`]. Older
+    /// ones are dropped once they've been searched, which stops the wallet's file growing.
+    pub keep_blocks: u64,
 }
+
+/// A good value for [`SyncOptions::keep_blocks`]: about five weeks, which take 700 KB saved.
+pub const KEEP_BLOCKS: u64 = 10_000;
 
 /// Progress messages, for apps to show.
 #[derive(Debug, Clone)]
@@ -74,6 +80,9 @@ pub struct SyncReport {
     pub new_txs: usize,
     /// Unconfirmed transactions involving the wallet.
     pub unconfirmed_txs: usize,
+    /// Whether the wallet needs more addresses than it has, and had no seed to derive them. It
+    /// may miss payments until it syncs with one.
+    pub needs_seed: bool,
     /// Problems worth showing that didn't stop the sync.
     pub warnings: Vec<String>,
 }
@@ -409,6 +418,41 @@ fn chain_work(headers: &[BlockHeader]) -> U256 {
     })
 }
 
+/// Whether every server's tip is the wallet's own, with the same filters behind it.
+fn is_current<S>(state: &WalletState, live: &[Live<'_, S>]) -> bool {
+    let (Some(height), Some(hash)) = (state.tip_height(), state.block_hashes.last()) else {
+        return false;
+    };
+    let filters = filter_headers(state).last().copied();
+    live.iter().all(|l| {
+        let tip = &l.status.tip;
+        tip.height == height && tip.block_hash == *hash && Some(tip.filter_header) == filters
+    })
+}
+
+/// Drop the oldest blocks' hashes and filters, keeping about `keep` of them. They're only needed
+/// to look for addresses the wallet didn't know of when it searched them. The gap limit means a
+/// single device never hands out such an address, and `keep` leaves weeks for two devices that
+/// share a phrase to hear of each other's payments.
+fn prune(state: &mut WalletState, keep: u64) {
+    // A reorg check needs the last 100, and the difficulty check 61 before them.
+    let keep = keep.max(2 * REORG_WINDOW);
+    let held = state.block_hashes.len() as u64;
+    // A margin, so that it isn't done for every new block.
+    if held <= keep + keep / 5 {
+        return;
+    }
+    let drop = (held - keep) as usize;
+    let anchor = Checkpoint {
+        height: state.base() + drop as u64 - 1,
+        block_hash: state.block_hashes[drop - 1],
+        filter_header: filter_headers(state)[drop - 1],
+    };
+    state.block_hashes.drain(..drop);
+    state.filters.drain(..drop);
+    state.anchor = Some(anchor);
+}
+
 /// Look for a server on a different chain with more work than the one just synced from the
 /// primary. Returns its position in `live`. Only forks within the re-checked window count;
 /// deeper ones would need a fresh restore anyway.
@@ -741,7 +785,7 @@ async fn download_blocks<S: Server>(
     live: &[Live<'_, S>],
     rng: &mut impl RngCore,
     report: &mut SyncReport,
-    progress: &mut impl FnMut(Progress),
+    progress: &mut impl FnMut(Progress, Option<&WalletState>),
 ) -> Result<(), Error> {
     if state.downloads.is_empty() {
         return Ok(());
@@ -754,7 +798,7 @@ async fn download_blocks<S: Server>(
         picked.push((height, real, hash, pick_for(live, height, rng)?));
     }
     let total = picked.len();
-    progress(Progress::Blocks { done: 0, total });
+    progress(Progress::Blocks { done: 0, total }, Some(state));
     // Built once: keys are only derived between downloads, and a vault can have 20,000 addresses.
     let ours = state.all_owned();
     // Collected before any is polled: a closure kept in the stream would stop the sync from being
@@ -788,7 +832,7 @@ async fn download_blocks<S: Server>(
             state.downloads.remove(i);
         }
         done += 1;
-        progress(Progress::Blocks { done, total });
+        progress(Progress::Blocks { done, total }, Some(state));
     }
     Ok(())
 }
@@ -864,25 +908,32 @@ async fn scan_mempool<S: Server>(
 
 /// Bring the wallet up to date with the servers.
 ///
-/// Needs the seed only to derive more addresses when the gap limit requires it.
+/// Needs the seed only to derive more addresses when the gap limit requires it. Without one it
+/// looks for the addresses the wallet has already derived, so an app can sync in the background
+/// while the seed stays locked away. The next sync with a seed looks for the rest.
+///
+/// `progress` is also given the wallet whenever it holds work worth saving, so that a long sync
+/// can survive the app being killed.
 ///
 /// If it fails, or the future is dropped to cancel it, `state` is still good: save it, and the
 /// next sync carries on from there. New headers and filters are added only once every server's
 /// answers have been compared.
 pub async fn sync<S: Server>(
     state: &mut WalletState,
-    seed: &MasterSeed,
+    seed: Option<&MasterSeed>,
     servers: &[S],
     opts: &SyncOptions,
     rng: &mut impl RngCore,
-    mut progress: impl FnMut(Progress),
+    mut progress: impl FnMut(Progress, Option<&WalletState>),
 ) -> Result<SyncReport, Error> {
     let mut report = SyncReport::default();
-    progress(Progress::Servers);
+    progress(Progress::Servers, None);
     let genesis = state.network()?.genesis_hash();
     let mut live: Vec<Live<'_, S>> = Vec::new();
-    for s in servers {
-        match server::status(s).await {
+    // All at once, so that one that's down holds nothing else up.
+    let statuses = join_all(servers.iter().map(|s| server::status(s))).await;
+    for (s, status) in servers.iter().zip(statuses) {
+        match status {
             Ok(status) if status.genesis_hash != genesis => report
                 .warnings
                 .push(format!("{} serves a different network", s.label())),
@@ -928,40 +979,54 @@ pub async fn sync<S: Server>(
         }
     }
     let chain = &mut checked;
-    let synced = sync_chain(chain, primary, tip, opts, rng, &mut progress).await?;
-    let mut unchanged = synced.unchanged;
-    // A lower server can still be on the chain with more work; if so, follow it instead.
-    if let Some(n) = heavier_chain(chain, &live, &synced, opts, &mut report).await? {
-        report.warnings.push(format!(
-            "following {}: its chain has more work than {}'s",
-            live[n].server.label(),
-            primary.label()
-        ));
-        primary = live[n].server;
-        primary_status = live[n].status.clone();
-        let again = sync_chain(
-            chain,
-            primary,
-            primary_status.tip.height,
-            opts,
-            rng,
-            &mut progress,
-        )
-        .await?;
-        unchanged = unchanged.min(again.unchanged);
-    }
-    // Count only blocks the wallet held before this sync, not ones it took and then replaced.
-    report.reorged_blocks = held.saturating_sub(unchanged) as u64;
-    if chain.block_hashes.last() != Some(&primary_status.tip.block_hash)
-        || filter_headers(chain).last() != Some(&primary_status.tip.filter_header)
-    {
-        return Err(Error::new(format!(
-            "{}'s headers or filters don't match its own status",
-            primary.label()
-        )));
-    }
-    let live = compare_servers(chain, primary, live, &mut report).await?;
+    let (from, live) = if is_current(chain, &live) {
+        // Every server is where the wallet already is. A filter header covers all the filters
+        // before it, so there's nothing left to compare either.
+        (tip.saturating_sub(REORG_WINDOW), live)
+    } else {
+        let synced = sync_chain(chain, primary, tip, opts, rng, &mut |p| progress(p, None)).await?;
+        let mut unchanged = synced.unchanged;
+        // A lower server can still be on the chain with more work; if so, follow it instead.
+        if let Some(n) = heavier_chain(chain, &live, &synced, opts, &mut report).await? {
+            report.warnings.push(format!(
+                "following {}: its chain has more work than {}'s",
+                live[n].server.label(),
+                primary.label()
+            ));
+            primary = live[n].server;
+            primary_status = live[n].status.clone();
+            let again = sync_chain(
+                chain,
+                primary,
+                primary_status.tip.height,
+                opts,
+                rng,
+                &mut |p| progress(p, None),
+            )
+            .await?;
+            unchanged = unchanged.min(again.unchanged);
+        }
+        // Count only blocks the wallet held before this sync, not ones it took and then replaced.
+        report.reorged_blocks = held.saturating_sub(unchanged) as u64;
+        if chain.block_hashes.last() != Some(&primary_status.tip.block_hash)
+            || filter_headers(chain).last() != Some(&primary_status.tip.filter_header)
+        {
+            return Err(Error::new(format!(
+                "{}'s headers or filters don't match its own status",
+                primary.label()
+            )));
+        }
+        let live = compare_servers(chain, primary, live, &mut report).await?;
+        (synced.start, live)
+    };
     *state = checked;
+    progress(
+        Progress::Headers {
+            done: primary_status.tip.height,
+            total: primary_status.tip.height,
+        },
+        Some(state),
+    );
 
     // Finish what an interrupted sync left, then match filters, download blocks, and widen the
     // address window until it stops growing. `searched` and `downloads` change together, so
@@ -987,24 +1052,42 @@ pub async fn sync<S: Server>(
         };
         scanned.extend(crate::vault::vault_addresses(&wv.vault, count));
     }
+    // Where this sync's requests for headers and filters began, as servers see it.
+    let from = (from / PAGE_SIZE * PAGE_SIZE)
+        .min(searched.height)
+        .max(base);
     loop {
-        let required = state.required_key_count();
-        derive_keys(state, seed, required, &mut progress);
+        if let Some(seed) = seed {
+            let required = state.required_key_count();
+            derive_keys(state, seed, required, &mut |p| progress(p, None));
+        }
         let watched = state.watched();
         let new_keys: Vec<Hash32> = watched.difference(&scanned).copied().collect();
         let all_keys: Vec<Hash32> = watched.iter().copied().collect();
-        let mut matches: BTreeSet<u64> = BTreeSet::new();
-        matches.extend(matching_heights(state, base..searched.height, &new_keys)?);
-        matches.extend(matching_heights(state, searched.height..tip, &all_keys)?);
+        let older: BTreeSet<u64> = matching_heights(state, base..searched.height, &new_keys)?
+            .into_iter()
+            .collect();
+        let newer: BTreeSet<u64> = matching_heights(state, searched.height..tip, &all_keys)?
+            .into_iter()
+            .collect();
         // Only these have been looked for in every block now. A vault's other addresses, which an
         // earlier sync counted as done, haven't been looked for in the new blocks.
         scanned = watched;
 
-        let mut fetches: Vec<(u64, bool)> = matches.iter().map(|&h| (h, true)).collect();
-        for _ in 0..matches.len() * opts.decoys_per_match as usize {
-            let h = base + u64::from(rng.next_u32()) % (tip - base);
-            if !matches.contains(&h) {
-                fetches.push((h, false));
+        // A decoy has to be as likely a match as the real one. Servers see how far back this sync
+        // reaches, so a match in a new block can't hide behind a block from long before that.
+        let mut fetches: Vec<(u64, bool)> = older.union(&newer).map(|&h| (h, true)).collect();
+        let mut chosen: HashSet<u64> = older.union(&newer).copied().collect();
+        for (matches, range) in [(&older, base..tip), (&newer, from..tip)] {
+            for _ in 0..matches.len() * opts.decoys_per_match as usize {
+                // A short range can run out of other blocks, so don't look forever.
+                let other = (0..32)
+                    .map(|_| range.start + u64::from(rng.next_u32()) % (range.end - range.start))
+                    .find(|h| !chosen.contains(h));
+                if let Some(h) = other {
+                    chosen.insert(h);
+                    fetches.push((h, false));
+                }
             }
         }
         // Shuffle so real and decoy downloads are interleaved.
@@ -1026,14 +1109,17 @@ pub async fn sync<S: Server>(
         state.downloads = fetches;
         download_blocks(state, &live, rng, &mut report, &mut progress).await?;
         // Done once the wallet has every key its gap limit needs and nothing new to look for.
-        if state.required_key_count() as usize <= state.keys.len()
-            && state.watched().is_subset(&scanned)
-        {
+        report.needs_seed = state.required_key_count() as usize > state.keys.len();
+        if (seed.is_none() || !report.needs_seed) && state.watched().is_subset(&scanned) {
             break;
         }
     }
     for wv in &mut state.vaults {
         wv.scanned = true;
+    }
+    // Blocks that still have to be searched for addresses the wallet couldn't derive must stay.
+    if !report.needs_seed {
+        prune(state, opts.keep_blocks);
     }
 
     // Settle pending transactions.
@@ -1062,8 +1148,13 @@ pub async fn sync<S: Server>(
     });
 
     // Unconfirmed transactions. A failure here only costs the unconfirmed view.
-    progress(Progress::Mempool);
-    match scan_mempool(state, primary, &live, opts.decoys_per_match, rng).await {
+    progress(Progress::Mempool, None);
+    let (mempool, alerts) = join(
+        scan_mempool(state, primary, &live, opts.decoys_per_match, rng),
+        server::dsproofs(primary),
+    )
+    .await;
+    match mempool {
         Ok(txs) => {
             let pending: HashSet<Hash32> = state
                 .pending
@@ -1084,7 +1175,7 @@ pub async fn sync<S: Server>(
             .push(format!("couldn't check unconfirmed transactions: {e}")),
     }
     // Double-spend attempts against the wallet's coins or unconfirmed transactions.
-    match server::dsproofs(primary).await {
+    match alerts {
         Ok(alerts) => report
             .warnings
             .extend(alerts.iter().filter_map(|a| alert_concerns(state, a))),

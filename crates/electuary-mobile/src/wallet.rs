@@ -3,18 +3,20 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use electuary_client::checkpoints::release_checkpoints;
+use electuary_client::live::{self, Live};
 use electuary_client::state::{KeyEntry, PendingTx, Spent};
 use electuary_client::{self as client, Amount, SyncOptions, WalletState};
+use electuary_protocol::StreamMessage;
 use electuary_xsl::address::{format_address, parse_address};
 use electuary_xsl::keys::MasterSeed;
 use electuary_xsl::params;
 use electuary_xsl::types::{Transaction, TxBump};
 use electuary_xsl::{hash_from_hex, Hash32};
 use futures_util::future::join_all;
-use rand_core::OsRng;
+use rand_core::{OsRng, RngCore};
 use zeroize::Zeroizing;
 
 use crate::{failed, Network, ProgressListener, Remote, Server, ServerError, WalletError};
@@ -94,8 +96,25 @@ pub struct SyncReport {
     pub new_txs: u64,
     /// Unconfirmed transactions involving the wallet.
     pub unconfirmed_txs: u64,
+    /// Whether the wallet was locked and has to look for more addresses than it has. Until it's
+    /// unlocked and synced, it may miss payments to addresses that haven't been used yet.
+    pub needs_unlock: bool,
     /// Things the user should hear about, such as servers that disagree or a double-spend.
     pub warnings: Vec<String>,
+}
+
+/// What to do about a message from the live stream.
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum StreamAction {
+    /// Nothing.
+    Nothing,
+    /// The wallet changed: save it, and show the new balance.
+    Changed,
+    /// Sync after this many milliseconds. The delay is random, to hide which message prompted
+    /// the sync, so don't skip it. If a sync is already due, that one is enough.
+    Sync { after_ms: u64 },
+    /// Tell the user now.
+    Warn { text: String },
 }
 
 /// What a payment does, to show before it's sent.
@@ -172,14 +191,18 @@ pub struct Sent {
     pub warnings: Vec<String>,
 }
 
-/// An open wallet. It holds the keys in memory until it's closed, and is safe to use from any
-/// thread.
+/// An open wallet, safe to use from any thread. Keep one per wallet for the whole app, background
+/// work included: two would overwrite each other's changes.
+///
+/// It can be locked, which drops the keys from memory. A locked wallet can do everything except
+/// sign, add vaults, and derive new addresses: those fail with [`WalletError::Locked`].
 ///
 /// Only one call can change the wallet at a time. The others fail with [`WalletError::Busy`],
-/// while calls that only read carry on with what was there before.
+/// while calls that only read carry on, and see a long sync's progress every few seconds.
 #[derive(uniffi::Object)]
 pub struct Wallet {
-    pub(crate) seed: MasterSeed,
+    /// `None` while the wallet is locked.
+    seed: Mutex<Option<Arc<MasterSeed>>>,
     pub(crate) network: params::Network,
     state: Mutex<WalletState>,
     busy: AtomicBool,
@@ -216,6 +239,20 @@ impl Wallet {
     pub(crate) fn read(&self) -> MutexGuard<'_, WalletState> {
         // The state is only ever swapped whole, so it's good even if a holder panicked.
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The keys, or an error if the wallet is locked.
+    pub(crate) fn seed(&self) -> Result<Arc<MasterSeed>, WalletError> {
+        self.try_seed().ok_or(WalletError::Locked)
+    }
+
+    fn try_seed(&self) -> Option<Arc<MasterSeed>> {
+        let seed = self.seed.lock().unwrap_or_else(|e| e.into_inner());
+        seed.clone()
+    }
+
+    fn set_seed(&self, seed: Option<Arc<MasterSeed>>) {
+        *self.seed.lock().unwrap_or_else(|e| e.into_inner()) = seed;
     }
 
     /// Start changing the wallet.
@@ -263,6 +300,9 @@ impl Wallet {
         result
     }
 }
+
+/// How often a running sync updates what the app sees.
+const SHOW_EVERY: Duration = Duration::from_secs(2);
 
 pub(crate) fn now() -> u64 {
     SystemTime::now()
@@ -381,7 +421,7 @@ impl Wallet {
             pubkey: seed.key_at(0).pubkey,
         };
         Ok(Arc::new(Self {
-            seed,
+            seed: Mutex::new(Some(Arc::new(seed))),
             network,
             state: Mutex::new(WalletState {
                 birthday,
@@ -395,30 +435,54 @@ impl Wallet {
     /// Open a wallet from its recovery phrase and what [`Wallet::save`] returned.
     #[uniffi::constructor]
     pub fn open(phrase: Vec<u8>, saved: Vec<u8>) -> Result<Arc<Self>, WalletError> {
-        let seed = read_phrase(phrase)?;
+        let wallet = Self::open_locked(saved)?;
+        wallet.unlock(phrase)?;
+        Ok(wallet)
+    }
+
+    /// Open a wallet from what [`Wallet::save`] returned, without its recovery phrase.
+    #[uniffi::constructor]
+    pub fn open_locked(saved: Vec<u8>) -> Result<Arc<Self>, WalletError> {
         let state: WalletState = serde_json::from_slice(&saved).map_err(|_| {
             failed("the saved wallet can't be read; it's damaged, or from a newer version")
         })?;
-        let network = state.network()?;
-        let first = state
-            .keys
-            .first()
-            .ok_or_else(|| failed("the saved wallet is damaged: it has no keys"))?;
-        if seed.key_at(first.index).pubkey != first.pubkey {
-            return Err(WalletError::WrongPhrase);
+        if state.keys.is_empty() {
+            return Err(failed("the saved wallet is damaged: it has no keys"));
         }
         Ok(Arc::new(Self {
-            seed,
-            network,
+            seed: Mutex::new(None),
+            network: state.network()?,
             state: Mutex::new(state),
             busy: AtomicBool::new(false),
         }))
     }
 
+    /// Unlock the wallet with its recovery phrase.
+    pub fn unlock(&self, phrase: Vec<u8>) -> Result<(), WalletError> {
+        let seed = read_phrase(phrase)?;
+        let first = self.read().keys[0].clone();
+        if seed.key_at(first.index).pubkey != first.pubkey {
+            return Err(WalletError::WrongPhrase);
+        }
+        self.set_seed(Some(Arc::new(seed)));
+        Ok(())
+    }
+
+    /// Drop the keys from memory. A call that's already using them keeps them until it ends.
+    pub fn lock(&self) {
+        self.set_seed(None);
+    }
+
+    /// Whether the wallet is locked.
+    pub fn is_locked(&self) -> bool {
+        self.try_seed().is_none()
+    }
+
     /// Everything the wallet knows except its recovery phrase, for the app to store. It can't
     /// spend, but it does show every address and payment, so keep it private.
     ///
-    /// Save after every sync, finished or not, and after every call that changes the wallet.
+    /// Save after every sync, finished or not, and after every call that changes the wallet. It
+    /// also works during a sync, and includes what the sync had done a few seconds ago.
     pub fn save(&self) -> Vec<u8> {
         serde_json::to_vec(&*self.read()).expect("wallet state is always valid JSON")
     }
@@ -433,6 +497,9 @@ impl Wallet {
     ///
     /// Cancelling it, or losing the connection, loses nothing: the next sync carries on from
     /// there. Run it on a background dispatcher, because it also does heavy computing.
+    ///
+    /// It works while the wallet is locked, but only looks for the addresses it already has. See
+    /// [`SyncReport::needs_unlock`].
     pub async fn sync(
         &self,
         servers: Vec<Arc<dyn Server>>,
@@ -444,15 +511,25 @@ impl Wallet {
             now: now(),
             decoys_per_match: 1,
             checkpoints: release_checkpoints(self.network),
+            keep_blocks: client::KEEP_BLOCKS,
         };
         let mut state = self.work()?;
+        let seed = self.try_seed();
+        let mut shown: Option<Instant> = None;
         let report = client::sync(
             &mut state,
-            &self.seed,
+            seed.as_deref(),
             &servers,
             &options,
             &mut OsRng,
-            |p| {
+            |p, changed| {
+                // Let the app see and save a long sync's work as it goes.
+                if let Some(state) = changed {
+                    if shown.is_none_or(|t| t.elapsed() > SHOW_EVERY) {
+                        *self.read() = state.clone();
+                        shown = Some(Instant::now());
+                    }
+                }
                 if let Some(l) = &listener {
                     l.on_progress(p.into());
                 }
@@ -464,7 +541,29 @@ impl Wallet {
             reorged_blocks: report.reorged_blocks,
             new_txs: report.new_txs as u64,
             unconfirmed_txs: report.unconfirmed_txs as u64,
+            needs_unlock: report.needs_seed,
             warnings: report.warnings,
+        })
+    }
+
+    /// Take in a binary message from a server's live stream, at `wss://<server>/v1/stream`, while
+    /// the app is open.
+    pub fn on_stream_message(&self, message: Vec<u8>) -> Result<StreamAction, WalletError> {
+        let message = StreamMessage::from_bytes(&message)
+            .map_err(|e| failed(format!("the server sent a bad message: {e}")))?;
+        let Ok(mut state) = self.work() else {
+            // A sync is running, and may have passed this point already. Another will catch it.
+            return Ok(StreamAction::Sync {
+                after_ms: 2_000 + u64::from(OsRng.next_u32()) % 8_000,
+            });
+        };
+        Ok(match live::on_message(&mut state, &message, &mut OsRng)? {
+            Live::Nothing => StreamAction::Nothing,
+            Live::Changed => StreamAction::Changed,
+            Live::SyncIn(wait) => StreamAction::Sync {
+                after_ms: wait.as_millis() as u64,
+            },
+            Live::Warning(text) => StreamAction::Warn { text },
         })
     }
 
@@ -528,8 +627,8 @@ impl Wallet {
                 1,
                 match state.keys.iter().find(|k| k.index == index) {
                     Some(k) => k.addr_hash(),
-                    // Before the first sync, only the first key is stored.
-                    None => self.seed.key_at(index).address_hash(),
+                    // The first sync derives the rest.
+                    None => self.seed()?.key_at(index).address_hash(),
                 },
             ),
         };
@@ -545,8 +644,14 @@ impl Wallet {
     ) -> Result<Arc<Payment>, WalletError> {
         let to = parse_address(address.trim(), self.network).map_err(failed)?;
         let state = self.read().clone();
-        let p =
-            client::build_payment(&state, &self.seed, &to, amount.into(), fee_rate, &mut OsRng)?;
+        let p = client::build_payment(
+            &state,
+            &*self.seed()?,
+            &to,
+            amount.into(),
+            fee_rate,
+            &mut OsRng,
+        )?;
         Ok(Arc::new(Payment {
             details: PaymentDetails {
                 txid: hex::encode(p.tx.txid()),
@@ -608,7 +713,7 @@ impl Wallet {
     pub fn prepare_bump(&self, txid: String, fee_rate: u64) -> Result<Arc<FeeBump>, WalletError> {
         let old = parse_txid(&txid)?;
         let state = self.read().clone();
-        let b = client::build_bump(&state, &self.seed, &old, fee_rate, &mut OsRng)?;
+        let b = client::build_bump(&state, &*self.seed()?, &old, fee_rate, &mut OsRng)?;
         Ok(Arc::new(FeeBump {
             details: FeeBumpDetails {
                 txid: hex::encode(b.bump.tx.txid()),

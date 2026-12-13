@@ -17,18 +17,19 @@ macro_rules! out {
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 use electuary_client::checkpoints::{new_wallet_birthday, release_checkpoints};
 use electuary_client::cosign::{self, Review};
+use electuary_client::live::{self, Live};
 use electuary_client::pairing;
 use electuary_client::state::Spent;
 use electuary_client::state::{PendingTx, WalletState};
 use electuary_client::vault::backup_json;
 use electuary_client::{
-    alert_concerns, build_bump, build_payment, match_batch, server, sync, Amount, BatchMatch,
-    Error, Progress, Server, SyncOptions,
+    build_bump, build_payment, server, sync, Amount, Error, Progress, Server, SyncOptions,
+    KEEP_BLOCKS,
 };
 use electuary_client::{Account, HistoryEntry};
 use electuary_protocol::StreamMessage;
@@ -444,28 +445,43 @@ impl Session {
             .collect()
     }
 
-    /// Sync and save, or stop with the error. The state changes only if the whole sync succeeds.
+    /// Sync and save, or stop with the error.
     async fn sync(&mut self) {
         self.try_sync().await.unwrap_or_else(|e| fail(e));
     }
 
-    /// Sync and save. The state changes only if the whole sync succeeds.
+    /// Sync and save. If it fails, or the wallet is stopped during a long one, the next sync
+    /// carries on from what was last saved.
     async fn try_sync(&mut self) -> Result<(), Error> {
-        let mut state: WalletState = self.contents.state.clone();
         let opts = SyncOptions {
             now: now(),
             decoys_per_match: 1,
             checkpoints: release_checkpoints(self.network),
+            keep_blocks: KEEP_BLOCKS,
         };
-        let report = sync(
+        let mut state = self.contents.state.clone();
+        let (seed, servers) = (self.seed(), self.servers());
+        let mut saved = Instant::now();
+        let progress = |p, changed: Option<&WalletState>| {
+            show_progress(p);
+            if let Some(state) = changed.filter(|_| saved.elapsed() > SAVE_EVERY) {
+                self.contents.state = state.clone();
+                self.save();
+                saved = Instant::now();
+            }
+        };
+        let result = sync(
             &mut state,
-            &self.seed(),
-            &self.servers(),
+            Some(&seed),
+            &servers,
             &opts,
             &mut OsRng,
-            show_progress,
+            progress,
         )
-        .await?;
+        .await;
+        self.contents.state = state;
+        self.save();
+        let report = result?;
         for w in &report.warnings {
             eprintln!("warning: {w}");
         }
@@ -480,11 +496,12 @@ impl Session {
             report.new_txs,
             report.unconfirmed_txs
         );
-        self.contents.state = state;
-        self.save();
         Ok(())
     }
 }
+
+/// How often a long sync saves the wallet.
+const SAVE_EVERY: Duration = Duration::from_secs(15);
 
 fn wallet_path(cli: &Cli, network: Network) -> PathBuf {
     cli.wallet.clone().unwrap_or_else(|| {
@@ -792,44 +809,15 @@ async fn watch(mut s: Session) -> ! {
         eprintln!("watching {} (Ctrl-C to stop)", server.label());
         while let Some(msg) = rx.recv().await {
             let before = s.contents.state.balance().ok();
-            match msg {
-                StreamMessage::Block { .. } | StreamMessage::Reorg { .. } => {
-                    // Every wallet syncs on a new block, so this request says nothing about
-                    // this one. Catch up on anything queued first.
-                    while let Ok(m) = rx.try_recv() {
-                        if let StreamMessage::Mempool(b) = m {
-                            take_batch(&mut s, &b);
-                        }
-                    }
-                    random_delay(1, 5).await;
-                    if let Err(e) = s.try_sync().await {
-                        eprintln!("warning: {e}");
-                    }
+            if let Some(wait) = take(&mut s, &msg) {
+                tokio::time::sleep(wait).await;
+                // One sync covers everything that came in the meantime.
+                while let Ok(msg) = rx.try_recv() {
+                    take(&mut s, &msg);
                 }
-                StreamMessage::Mempool(b) => {
-                    if take_batch(&mut s, &b) {
-                        random_delay(2, 10).await;
-                        if let Err(e) = s.try_sync().await {
-                            eprintln!("warning: {e}");
-                        }
-                    }
+                if let Err(e) = s.try_sync().await {
+                    eprintln!("warning: {e}");
                 }
-                StreamMessage::DsProofAlert(a) => {
-                    if let Some(msg) = alert_concerns(&s.contents.state, &a) {
-                        eprintln!("warning: {msg}");
-                    }
-                }
-                StreamMessage::Evict(txids) => {
-                    let state = &mut s.contents.state;
-                    let n = state.unconfirmed.len();
-                    state.unconfirmed.retain(|raw| {
-                        Transaction::from_bytes(raw).is_ok_and(|t| !txids.contains(&t.txid()))
-                    });
-                    if state.unconfirmed.len() != n {
-                        s.save();
-                    }
-                }
-                _ => {}
             }
             if s.contents.state.balance().ok() != before {
                 print_balance(&s);
@@ -843,33 +831,17 @@ async fn watch(mut s: Session) -> ! {
     }
 }
 
-/// Add a live mempool batch's transactions to the wallet. Returns true if the batch is a
-/// matching filter, which needs a sync to fetch.
-fn take_batch(s: &mut Session, batch: &electuary_protocol::MempoolBatch) -> bool {
-    match match_batch(&s.contents.state, batch) {
-        Ok(BatchMatch::Found(txs)) => {
-            let state = &mut s.contents.state;
-            let known: std::collections::HashSet<_> = state
-                .unconfirmed
-                .iter()
-                .chain(state.pending.iter().map(|p| &p.raw))
-                .chain(state.txs.iter().map(|t| &t.raw))
-                .cloned()
-                .collect();
-            let new: Vec<Vec<u8>> = txs.into_iter().filter(|t| !known.contains(t)).collect();
-            if !new.is_empty() {
-                state.unconfirmed.extend(new);
-                s.save();
-            }
-            false
-        }
-        Ok(BatchMatch::Fetch) => true,
-        Ok(BatchMatch::Nothing) => false,
-        Err(e) => {
-            eprintln!("warning: {e}");
-            false
-        }
+/// Take in a message from the live stream. Returns how long to wait before syncing, if it calls
+/// for a sync.
+fn take(s: &mut Session, msg: &StreamMessage) -> Option<Duration> {
+    match live::on_message(&mut s.contents.state, msg, &mut OsRng) {
+        Ok(Live::Nothing) => {}
+        Ok(Live::Changed) => s.save(),
+        Ok(Live::SyncIn(wait)) => return Some(wait),
+        Ok(Live::Warning(w)) => eprintln!("warning: {w}"),
+        Err(e) => eprintln!("warning: {e}"),
     }
+    None
 }
 
 /// The vault a user named, by name or by its number in `vault list`.

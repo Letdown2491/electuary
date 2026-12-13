@@ -4,8 +4,10 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer as TestServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.util.Collections
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -71,6 +73,45 @@ class HttpServerTest {
         }
         assertEquals(3, arrivals.size)
         for (later in arrivals.drop(1)) assertTrue(later - arrivals[0] >= 950_000_000)
+    }
+
+    @Test
+    fun droppedConnectionsAreTriedAgainOnlyForReading() {
+        val arrivals = Collections.synchronizedList(mutableListOf<String>())
+        // Hangs up halfway through its first answer for /a, and every answer for /tx.
+        val listener = ServerSocket(0, 10, InetAddress.getLoopbackAddress())
+        val thread = thread {
+            while (true) {
+                val socket = runCatching { listener.accept() }.getOrNull() ?: break
+                socket.use {
+                    val request = it.getInputStream().bufferedReader()
+                    val path = request.readLine()?.split(" ")?.get(1) ?: return@use
+                    var length = 0
+                    while (true) {
+                        val line = request.readLine()
+                        if (line.isNullOrEmpty()) break
+                        if (line.startsWith("Content-Length:", true)) length = line.substringAfter(":").trim().toInt()
+                    }
+                    repeat(length) { request.read() }
+                    arrivals += path
+                    val drop = path == "/tx" || arrivals.count { a -> a == "/a" } == 1
+                    val size = if (drop) 100 else 2
+                    val answer = "HTTP/1.1 200 OK\r\nContent-Length: $size\r\nConnection: close\r\n\r\nok"
+                    it.getOutputStream().write(answer.toByteArray())
+                }
+            }
+        }
+        listener.use {
+            runBlocking {
+                val server = HttpServer("http://127.0.0.1:${listener.localPort}", allowUnencrypted = true)
+                server.get("/first")
+                assertEquals("ok", String(server.get("/a")))
+                val e = runCatching { server.post("/tx", ByteArray(1)) }.exceptionOrNull()
+                assertTrue("$e", e is ServerException.Failed)
+            }
+        }
+        thread.join()
+        assertEquals(listOf("/first", "/a", "/a", "/tx"), arrivals.toList())
     }
 
     @Test
