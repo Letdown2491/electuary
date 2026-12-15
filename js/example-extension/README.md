@@ -2,7 +2,7 @@
 
 A small Scruple wallet as a browser extension, to show how the [JavaScript library](..) fits into one. It makes or restores a wallet, syncs in the background, shows the balance, history and an address to be paid at, and sends. It runs in Chrome and Firefox from the same files.
 
-It's an example, not a wallet for real savings: it has no vaults, fee increases, address book or live updates, and it hasn't been reviewed as a product.
+It's an example, not a wallet for real savings: it has no vaults, fee increases, address book or live updates, and it hasn't been reviewed as a product. [Garner for browsers](https://github.com/Letdown2491/garner-extension) grew from it, and is where a fuller wallet is being built.
 
 ## Try it
 
