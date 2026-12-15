@@ -155,7 +155,11 @@ val balance = wallet.balance(Account.Main).spendable</code></pre>
       <li>
         <h3>A browser app or extension</h3>
         <div class="rows__body">
-          <p>The JavaScript library is the same wallet code compiled to WebAssembly, with TypeScript types and its own networking. It runs in Chrome, Firefox and Safari’s engine, in pages, workers and extensions, and in Node.js. A new wallet’s first sync takes about 8 seconds. Download it from a <a href="https://github.com/Letdown2491/electuary/releases">release</a>, then follow the <a href="https://github.com/Letdown2491/electuary/blob/main/js/README.md">JavaScript guide</a>, which comes with an <a href="https://github.com/Letdown2491/electuary/tree/main/js/example-extension">example extension</a>:</p>
+          <p>The JavaScript library is the same wallet code compiled to WebAssembly, with TypeScript types and its own networking. It runs in Chrome, Firefox and Safari’s engine, in pages, workers and extensions, and in Node.js. A new wallet’s first sync takes about 8 seconds. Install it from npm, then follow the <a href="https://github.com/Letdown2491/electuary/blob/main/js/README.md">JavaScript guide</a>, which comes with an <a href="https://github.com/Letdown2491/electuary/tree/main/js/example-extension">example extension</a>:</p>
+          <div class="cmd">
+            <pre><code>npm install electuary</code></pre>
+            <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+          </div>
           <div class="cmd">
             <pre><code>const servers = [new HttpServer("https://node1.electuary.xyz")];
 await wallet.sync(servers);
