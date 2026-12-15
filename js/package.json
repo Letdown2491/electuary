@@ -1,0 +1,33 @@
+{
+  "name": "electuary",
+  "version": "0.3.0",
+  "description": "A private light wallet for Scruple, for browsers and browser extensions",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Letdown2491/electuary.git",
+    "directory": "js"
+  },
+  "homepage": "https://electuary.xyz",
+  "type": "module",
+  "main": "pkg/electuary.js",
+  "types": "pkg/electuary.d.ts",
+  "exports": {
+    ".": {
+      "types": "./pkg/electuary.d.ts",
+      "default": "./pkg/electuary.js"
+    },
+    "./electuary_bg.wasm": "./pkg/electuary_bg.wasm"
+  },
+  "files": [
+    "pkg/electuary.js",
+    "pkg/electuary.d.ts",
+    "pkg/electuary_bg.wasm",
+    "pkg/electuary_bg.wasm.d.ts",
+    "pkg/snippets"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

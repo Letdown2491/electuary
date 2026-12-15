@@ -40,7 +40,11 @@ unsafe fn wipe(ptr: *mut u8, len: usize) {
     // as the compiler knows, so the write can't be dropped as useless before the memory is freed.
     unsafe {
         std::ptr::write_bytes(ptr, 0, len);
+        #[cfg(not(target_arch = "wasm32"))]
         std::arch::asm!("/* {0} */", in(reg) ptr, options(nostack, preserves_flags, readonly));
+        // WebAssembly has no such assembly. Handing the bytes to `black_box` has the same effect.
+        #[cfg(target_arch = "wasm32")]
+        std::hint::black_box(std::slice::from_raw_parts(ptr, len));
     }
 }
 

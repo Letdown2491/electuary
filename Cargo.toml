@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/electuary-xsl", "crates/electuary-protocol", "crates/electuary-client", "crates/electuary-server", "crates/electuary-wallet", "crates/electuary-mobile"]
+members = ["crates/electuary-xsl", "crates/electuary-protocol", "crates/electuary-client", "crates/electuary-server", "crates/electuary-wallet", "crates/electuary-mobile", "crates/electuary-wasm"]
 exclude = ["tools/scruple-compat"]
 
 [workspace.package]
@@ -19,6 +19,12 @@ electuary-client = { path = "crates/electuary-client", version = "=0.3.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# For js/build.sh. Link-time optimisation halves the WebAssembly download, to about 3 MB.
+[profile.wasm]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
 
 # SQIsign key generation is far too slow unoptimized, even in tests.
 [profile.dev.package.sqisign-rs]

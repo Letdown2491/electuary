@@ -26,6 +26,9 @@ static ALLOCATOR: wipe::Wiping = wipe::Wiping;
 
 uniffi::setup_scaffolding!("electuary");
 
+// The calls Kotlin makes are exported only outside WebAssembly. electuary-wasm reaches this code
+// through Rust instead, and exported functions could never be left out of its download.
+
 /// Why a call failed. The message is written for the user, and never holds the recovery phrase
 /// or a key.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -94,7 +97,7 @@ impl From<uniffi::UnexpectedUniFFICallbackError> for ServerError {
 /// A sync makes up to 8 requests at once, and cancels the unfinished ones if it stops. When a
 /// server answers 429 or 503 with a `Retry-After` header, pause every request to that server for
 /// that long, then try again.
-#[uniffi::export(with_foreign)]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export(with_foreign))]
 #[async_trait::async_trait]
 pub trait Server: Send + Sync {
     /// The server's name for messages, such as its URL.
@@ -132,6 +135,15 @@ impl electuary_client::Server for Remote {
 
 /// How far a sync has got.
 #[derive(Debug, Clone, uniffi::Enum)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )
+)]
 pub enum Progress {
     /// Comparing servers.
     Servers,
@@ -163,7 +175,7 @@ impl From<electuary_client::Progress> for Progress {
 
 /// Told how a long call is getting on. It can be called from several threads at once, so it
 /// should return quickly, and it mustn't throw or call the wallet.
-#[uniffi::export(with_foreign)]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export(with_foreign))]
 pub trait ProgressListener: Send + Sync {
     /// Something moved on.
     fn on_progress(&self, progress: Progress);
@@ -171,6 +183,11 @@ pub trait ProgressListener: Send + Sync {
 
 /// Which Scruple network a wallet is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "lowercase")
+)]
 pub enum Network {
     /// The real one.
     Mainnet,
@@ -192,7 +209,7 @@ impl From<Network> for params::Network {
 
 /// Make a new 24-word recovery phrase, as UTF-8 text. Fill the array with zeros once it has been
 /// shown and stored.
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 pub fn new_phrase() -> Vec<u8> {
     let mut entropy = Zeroizing::new([0u8; 32]);
     OsRng.fill_bytes(&mut *entropy);
@@ -204,13 +221,18 @@ pub fn new_phrase() -> Vec<u8> {
 
 /// The birthday to give a wallet made now, so it skips blocks that can't concern it. Show it
 /// with the phrase: restoring with it is much faster.
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 pub fn new_wallet_birthday(network: Network) -> u64 {
     checkpoints::new_wallet_birthday(network.into())
 }
 
 /// An address that has been read and checked.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct AddressInfo {
     /// The address in its usual form.
     pub address: String,
@@ -219,7 +241,7 @@ pub struct AddressInfo {
 }
 
 /// Check that `text` is an address on `network`, for example as someone types or scans it.
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 pub fn check_address(text: String, network: Network) -> Result<AddressInfo, WalletError> {
     let a = address::parse_address(text.trim(), network.into()).map_err(failed)?;
     Ok(AddressInfo {
@@ -230,6 +252,11 @@ pub fn check_address(text: String, network: Network) -> Result<AddressInfo, Wall
 
 /// Going rates for fees, in grains a byte.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct FeeRates {
     /// The least nodes relay.
     pub minimum: u64,
@@ -245,7 +272,7 @@ const MAX_FEE_RATE: u64 = 100;
 /// Ask the wallet's servers for the going fee rates. The lowest answers win, up to a cap of 100
 /// grains a byte, so that one server can't talk users into paying too much. Still show the user
 /// the fee they end up with.
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 pub async fn fee_rates(servers: Vec<Arc<dyn Server>>) -> Result<FeeRates, WalletError> {
     let servers: Vec<Remote> = servers.into_iter().map(Remote).collect();
     let answers = join_all(servers.iter().map(electuary_client::server::status)).await;
