@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Electuary example wallet",
+  "version": "0.4.0",
+  "description": "An example Scruple wallet built on Electuary's JavaScript library. Not for real savings.",
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Electuary example wallet"
+  },
+  "permissions": ["storage", "alarms"],
+  "host_permissions": [
+    "https://node1.electuary.xyz/*",
+    "https://electuary.ruxit.tech/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "example-wallet@electuary.xyz",
+      "strict_min_version": "128.0"
+    }
+  }
+}

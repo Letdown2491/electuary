@@ -194,6 +194,10 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium firefox webkit
 
+      - name: Check the TypeScript types
+        working-directory: js
+        run: npm run test:types
+
       - name: Test in Chromium, Firefox and WebKit
         working-directory: js
         run: npm run test:browsers

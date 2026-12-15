@@ -29,9 +29,12 @@
   "sideEffects": false,
   "scripts": {
     "test": "node --test test/",
-    "test:browsers": "node browser-test/run.mjs"
+    "test:browsers": "node browser-test/run.mjs",
+    "test:types": "tsc -p typecheck",
+    "test:extension": "node browser-test/extension.mjs"
   },
   "devDependencies": {
-    "playwright": "1.66.0"
+    "playwright": "1.66.0",
+    "typescript": "7.0.2"
   }
 }

@@ -140,7 +140,7 @@ impl Wallet {
     pub fn sync(
         &self,
         #[wasm_bindgen(unchecked_param_type = "Server[]")] servers: JsValue,
-        #[wasm_bindgen(unchecked_param_type = "SyncOptions")] options: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "SyncOptions")] options: Option<JsValue>,
     ) -> Result<Promise> {
         let (wallet, servers) = (self.inner.clone(), js::servers(&servers)?);
         let options = options.filter(|o| !o.is_undefined() && !o.is_null());
@@ -195,7 +195,7 @@ impl Wallet {
     #[wasm_bindgen(unchecked_return_type = "Balance")]
     pub fn balance(
         &self,
-        #[wasm_bindgen(unchecked_param_type = "Account")] which: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "Account")] which: Option<JsValue>,
     ) -> Result<JsValue> {
         self.inner.balance(account(which)?).into_js()
     }
@@ -204,7 +204,7 @@ impl Wallet {
     #[wasm_bindgen(unchecked_return_type = "HistoryEntry[]")]
     pub fn history(
         &self,
-        #[wasm_bindgen(unchecked_param_type = "Account")] which: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "Account")] which: Option<JsValue>,
     ) -> Result<JsValue> {
         self.inner.history(account(which)?).into_js()
     }
@@ -213,7 +213,7 @@ impl Wallet {
     #[wasm_bindgen(unchecked_return_type = "Coin[]")]
     pub fn coins(
         &self,
-        #[wasm_bindgen(unchecked_param_type = "Account")] which: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "Account")] which: Option<JsValue>,
     ) -> Result<JsValue> {
         self.inner.coins(account(which)?).into_js()
     }
@@ -222,7 +222,7 @@ impl Wallet {
     #[wasm_bindgen(js_name = receiveAddress)]
     pub fn receive_address(
         &self,
-        #[wasm_bindgen(unchecked_param_type = "Account")] which: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "Account")] which: Option<JsValue>,
     ) -> Result<String> {
         self.inner.receive_address(account(which)?).map_err(error)
     }
@@ -350,7 +350,7 @@ impl Wallet {
         cosigners: f64,
         label: String,
         addresses: f64,
-        #[wasm_bindgen(js_name = onProgress, unchecked_param_type = "(progress: Progress) => void")]
+        #[wasm_bindgen(js_name = onProgress, unchecked_optional_param_type = "(progress: Progress) => void")]
         on_progress: Option<Function>,
     ) -> Result<JsValue> {
         let threshold = int_up_to(threshold, "threshold", u8::MAX.into())? as u8;
@@ -381,7 +381,7 @@ impl Wallet {
         &self,
         invite: String,
         label: String,
-        #[wasm_bindgen(js_name = onProgress, unchecked_param_type = "(progress: Progress) => void")]
+        #[wasm_bindgen(js_name = onProgress, unchecked_optional_param_type = "(progress: Progress) => void")]
         on_progress: Option<Function>,
     ) -> Result<String> {
         let listener = js::listener(on_progress);
