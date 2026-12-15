@@ -1,6 +1,6 @@
 # Example extension
 
-Garner as a small browser extension, to show how the [JavaScript library](..) fits into one. [Garner](https://github.com/Letdown2491/garner-wallet) is the Android wallet built on Electuary. It makes or restores a wallet, syncs in the background, shows the balance, history and an address to be paid at, and sends. It runs in Chrome and Firefox from the same files.
+A small Scruple wallet as a browser extension, to show how the [JavaScript library](..) fits into one. It makes or restores a wallet, syncs in the background, shows the balance, history and an address to be paid at, and sends. It runs in Chrome and Firefox from the same files.
 
 It's an example, not a wallet for real savings: it has no vaults, fee increases, address book or live updates, and it hasn't been reviewed as a product.
 
@@ -14,7 +14,7 @@ js/example-extension/build.sh
 ```
 
 - **Chrome:** open `chrome://extensions`, turn on developer mode, choose "Load unpacked" and pick `js/example-extension`.
-- **Firefox:** open `about:debugging#/runtime/this-firefox`, choose "Load Temporary Add-on…" and pick `js/example-extension/web-ext-artifacts/garner.zip`. Firefox forgets it when it closes. The zip also works when Firefox is a Flatpak that can't read the folder.
+- **Firefox:** open `about:debugging#/runtime/this-firefox`, choose "Load Temporary Add-on…" and pick `js/example-extension/web-ext-artifacts/electuary-example.zip`. Firefox forgets it when it closes. The zip also works when Firefox is a Flatpak that can't read the folder.
 
 It starts on mainnet with the two public servers. To try payments without real coins, run a Scruple devnet node with an Electuary server in front of it ([running a server](../../docs/running-a-server.md) explains how), mine to the wallet's address, and choose Devnet under "Network and servers" when making the wallet. It expects the server at `http://127.0.0.1:8750`, which you can change there.
 
