@@ -14,7 +14,7 @@ mkdir web-ext-artifacts
 python3 - <<'PY'
 import os, zipfile
 with zipfile.ZipFile("web-ext-artifacts/electuary-example.zip", "w", zipfile.ZIP_DEFLATED) as z:
-    for top in ["manifest.json", "background.js", "popup.html", "popup.css", "popup.js", "pkg"]:
+    for top in ["manifest.json", "background.js", "popup.html", "popup.css", "popup.js", "icons", "fonts", "pkg"]:
         for root, _, files in os.walk(top) if os.path.isdir(top) else [("", [], [top])]:
             for f in files:
                 z.write(os.path.join(root, f))

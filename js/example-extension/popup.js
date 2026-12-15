@@ -98,6 +98,7 @@ function show(state) {
     li.append(what, amount);
     return li;
   }));
+  $("history").classList.toggle("empty", !state.history.length);
   if (!state.history.length) $("history").textContent = "Nothing yet.";
 }
 
