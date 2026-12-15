@@ -8,9 +8,10 @@ rm -rf pkg
 mkdir pkg
 cp -r ../pkg/electuary.js ../pkg/electuary_bg.wasm ../pkg/snippets pkg/
 
-# A zip, for browsers that can't open the folder, such as Firefox installed as a Flatpak.
-rm -rf web-ext-artifacts
-mkdir web-ext-artifacts
+# A zip, for browsers that can't open the folder, such as Firefox installed as a Flatpak. It's
+# rewritten in place rather than replaced, since a Flatpak keeps hold of the file it was given,
+# and Reload would otherwise find nothing there.
+mkdir -p web-ext-artifacts
 python3 - <<'PY'
 import os, zipfile
 with zipfile.ZipFile("web-ext-artifacts/electuary-example.zip", "w", zipfile.ZIP_DEFLATED) as z:
