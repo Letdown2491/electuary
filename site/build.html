@@ -152,7 +152,18 @@ val balance = wallet.balance(Account.Main).spendable</code></pre>
           </div>
         </div>
       </li>
-      <li><h3>A browser app</h3><p>The library has no native dependencies and builds for WebAssembly, which is tested on every change. There are no JavaScript bindings yet, so you’d write a thin layer over it. Servers accept requests from any website.</p></li>
+      <li>
+        <h3>A browser app or extension</h3>
+        <div class="rows__body">
+          <p>The JavaScript library is the same wallet code compiled to WebAssembly, with TypeScript types and its own networking. It runs in Chrome, Firefox and Safari’s engine, in pages, workers and extensions, and in Node.js. A new wallet’s first sync takes about 8 seconds. Download it from a <a href="https://github.com/Letdown2491/electuary/releases">release</a>, then follow the <a href="https://github.com/Letdown2491/electuary/blob/main/js/README.md">JavaScript guide</a>, which comes with an <a href="https://github.com/Letdown2491/electuary/tree/main/js/example-extension">example extension</a>:</p>
+          <div class="cmd">
+            <pre><code>const servers = [new HttpServer("https://node1.electuary.xyz")];
+await wallet.sync(servers);
+const { spendable } = wallet.balance();</code></pre>
+            <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+          </div>
+        </div>
+      </li>
       <li><h3>Another language</h3><p>Possible, but a big job: you’d reimplement the filters, header checks, Scruple’s transaction format and its SQIsign signatures. The <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">protocol</a> and <a href="https://github.com/Letdown2491/electuary/blob/main/docs/filters-v1.md">filter</a> specs come with test vectors to check each part.</p></li>
     </ul>
   </section>

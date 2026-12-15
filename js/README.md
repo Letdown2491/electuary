@@ -105,7 +105,7 @@ Servers allow requests from any extension or site, so no host permissions are ne
 
 Chrome stops a background service worker after about 30 seconds without events, and may stop a long one regardless. Expect any sync to be cut short: save as it goes, and the next one carries on. Use `chrome.alarms` to sync every few hours, and sync when the user opens the popup. Every sync shows servers the browser's IP address, so syncing more often also tells them more about when the user is online.
 
-Firefox runs extension background scripts as event pages, which the same advice covers. Firefox and Safari extensions haven't been tested yet.
+Firefox runs extension background scripts as event pages, which the same advice covers. The example extension has been tried in Firefox, and not yet in Safari.
 
 ### What a sync costs
 

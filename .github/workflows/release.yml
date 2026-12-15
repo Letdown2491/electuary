@@ -1,7 +1,8 @@
 name: Release
 
-# Push a tag such as v0.1.0 to build the server and wallet for each platform and the Android
-# library, publish them on a GitHub release with checksums, and push the server's container image for x86-64 and ARM64.
+# Push a tag such as v0.1.0 to build the server and wallet for each platform, the Android library
+# and the JavaScript library, publish them on a GitHub release with checksums, push the server's
+# container image for x86-64 and ARM64, and publish the crates and the npm package.
 # Write the release notes afterwards with `gh release edit <tag> --notes-file <file>`.
 #
 # Run it by hand (workflow_dispatch) for a dry run: it builds everything, image included, and
@@ -91,9 +92,45 @@ jobs:
           name: electuary-android
           path: electuary-android-*.aar
 
+  js:
+    name: JavaScript library
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check package.json has the release's version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          test "$(jq -r .version js/package.json)" = "$version" ||
+            { echo "js/package.json doesn't have version $version"; exit 1; }
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-bindgen-cli at the version Cargo.lock names
+        run: cargo install wasm-bindgen-cli --locked --version "$(js/build.sh --wasm-bindgen-version)"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Build, test and package
+        run: |
+          js/build.sh
+          cd js
+          npm test
+          npm pack
+          mv ./*.tgz "../electuary-js-${GITHUB_REF_NAME//\//-}.tgz"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: electuary-js
+          path: electuary-js-*.tgz
+
   release:
     name: Publish the release
-    needs: [build, image, android]
+    needs: [build, image, android, js]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
@@ -104,7 +141,7 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
-        run: sha256sum electuary-*.tar.gz electuary-*.aar > SHA256SUMS
+        run: sha256sum electuary-*.tar.gz electuary-*.aar electuary-js-*.tgz > SHA256SUMS
 
       - name: Create the release
         env:
@@ -112,7 +149,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "Electuary $GITHUB_REF_NAME" --generate-notes \
-            electuary-*.tar.gz electuary-*.aar SHA256SUMS
+            electuary-*.tar.gz electuary-*.aar electuary-js-*.tgz SHA256SUMS
 
   crates:
     name: Publish the crates
@@ -141,6 +178,44 @@ jobs:
         run: cargo publish --workspace --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  npm:
+    name: Publish the npm package
+    # The same file as on the GitHub release, so the two always match.
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      # Trusted publishing, as for crates.io: npm accepts this run's identity instead of a stored
+      # token, and records where the package was built.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: electuary-js
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - name: Update npm
+        run: npm install --global "npm@^11.5.1"
+
+      # npm only trusts a workflow for a package that already exists, so the first version was
+      # published by hand. A version that's already there is left alone.
+      - name: Publish
+        run: |
+          tarball=$(ls ./electuary-js-*.tgz)
+          spec=$(tar -xOzf "$tarball" package/package.json | jq -r '.name + "@" + .version')
+          if npm view "$spec" version >/dev/null 2>&1; then
+            echo "$spec is already on npm"
+          else
+            npm publish "$tarball" --provenance --access public
+          fi
 
   image:
     name: Container image
