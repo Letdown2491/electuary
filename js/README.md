@@ -8,10 +8,16 @@ Nobody has independently audited this code. Don't trust it with real savings yet
 
 ## Add it to an app
 
-Build it as described [below](#build-it), and copy `js/pkg` into your app. Load it once before using anything else:
+Install it from npm, or use the `electuary-js` file attached to each [release](https://github.com/Letdown2491/electuary/releases), which is the same package:
+
+```sh
+npm install electuary
+```
+
+Bundlers such as Vite and webpack pick up the WebAssembly file on their own. Without one, as in most extensions, copy `electuary.js`, `electuary_bg.wasm` and the `snippets` folder from `node_modules/electuary/pkg` into the app. Load it once before using anything else:
 
 ```js
-import init, { Wallet, HttpServer, newPhrase, newWalletBirthday, feeRates } from "./pkg/electuary.js";
+import init, { Wallet, HttpServer, newPhrase, newWalletBirthday, feeRates } from "electuary";
 
 await init();  // fetches electuary_bg.wasm from beside electuary.js
 ```
