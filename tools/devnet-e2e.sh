@@ -6,7 +6,8 @@
 #   tools/devnet-e2e.sh
 #
 # With KOTLIN=1 it tests the Kotlin bindings instead of the command-line wallet, on a chain of their
-# own. That needs a JDK, the Android SDK, and kotlin/generate.sh to have been run.
+# own. That needs a JDK, the Android SDK, and kotlin/generate.sh to have been run. With JS=1 it
+# tests the JavaScript bindings the same way, which needs Node.js 20 or newer and js/build.sh.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -57,6 +58,15 @@ if [ "${KOTLIN:-0}" = 1 ]; then
         ELECTUARY_DEVNET_COOKIE="$WORK/node/.cookie" ELECTUARY_DEVNET_THREADS="$THREADS" \
         ./gradlew --no-daemon testDebugUnitTest --tests '*DevnetTest*') || die "the Kotlin bindings failed"
     echo "ok: the Kotlin bindings work against a real node"
+    exit
+fi
+
+if [ "${JS:-0}" = 1 ]; then
+    step "the JavaScript bindings: receive, pay, raise a fee and share a vault"
+    (cd "$ROOT/js" && ELECTUARY_DEVNET=http://127.0.0.1:8750 ELECTUARY_DEVNET_RPC=http://127.0.0.1:18332/ \
+        ELECTUARY_DEVNET_COOKIE="$WORK/node/.cookie" ELECTUARY_DEVNET_THREADS="$THREADS" \
+        node --test test/devnet.test.mjs) || die "the JavaScript bindings failed"
+    echo "ok: the JavaScript bindings work against a real node"
     exit
 fi
 

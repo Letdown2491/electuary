@@ -3,7 +3,7 @@
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use electuary_client::checkpoints::release_checkpoints;
 use electuary_client::live::{self, Live};
@@ -24,6 +24,15 @@ use crate::{failed, Network, ProgressListener, Remote, Server, ServerError, Wall
 
 /// Which of a wallet's balances to look at.
 #[derive(Debug, Clone, uniffi::Enum)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )
+)]
 pub enum Account {
     /// The wallet's own addresses.
     Main,
@@ -33,6 +42,11 @@ pub enum Account {
 
 /// A balance, in grains. One XSL is 100,000,000 grains.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Balance {
     /// Confirmed and spendable.
     pub spendable: u64,
@@ -46,6 +60,11 @@ pub struct Balance {
 
 /// One line of history.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct HistoryEntry {
     /// The transaction's id.
     pub txid: String,
@@ -67,6 +86,11 @@ pub struct HistoryEntry {
 
 /// An unspent coin.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Coin {
     /// Where it is on the chain, as `height:transaction:output`.
     pub id: String,
@@ -78,6 +102,15 @@ pub struct Coin {
 
 /// How much to pay.
 #[derive(Debug, Clone, uniffi::Enum)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )
+)]
 pub enum SendAmount {
     /// This many grains, with the fee on top.
     Exact { grains: u64 },
@@ -96,6 +129,11 @@ impl From<SendAmount> for Amount {
 
 /// What a sync did.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct SyncReport {
     /// The newest block's height.
     pub tip_height: u64,
@@ -117,6 +155,11 @@ pub struct SyncReport {
 
 /// What [`Wallet::check_server`] found.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct ServerCheck {
     /// The server's newest block.
     pub tip_height: u64,
@@ -127,6 +170,15 @@ pub struct ServerCheck {
 
 /// What to do about a message from the live stream.
 #[derive(Debug, Clone, uniffi::Enum)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )
+)]
 pub enum StreamAction {
     /// Nothing.
     Nothing,
@@ -141,6 +193,11 @@ pub enum StreamAction {
 
 /// What a payment does, to show before it's sent.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct PaymentDetails {
     /// The transaction's id.
     pub txid: String,
@@ -163,7 +220,7 @@ pub struct Payment {
     details: PaymentDetails,
 }
 
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl Payment {
     /// What it does.
     pub fn details(&self) -> PaymentDetails {
@@ -173,6 +230,11 @@ impl Payment {
 
 /// What raising a fee does, to show before it's sent.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct FeeBumpDetails {
     /// The new transaction's id.
     pub txid: String,
@@ -194,7 +256,7 @@ pub struct FeeBump {
     details: FeeBumpDetails,
 }
 
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl FeeBump {
     /// What it does.
     pub fn details(&self) -> FeeBumpDetails {
@@ -204,6 +266,11 @@ impl FeeBump {
 
 /// A transaction that at least one server accepted.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct Sent {
     /// The transaction's id.
     pub txid: String,
@@ -424,7 +491,7 @@ fn read_phrase(phrase: Vec<u8>) -> Result<MasterSeed, WalletError> {
 /// Enough for 20 payments to a locked wallet, as half of them are for change.
 const SPARE_KEYS: u32 = 40;
 
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl Wallet {
     /// Make a wallet from a recovery phrase, as UTF-8 text.
     ///

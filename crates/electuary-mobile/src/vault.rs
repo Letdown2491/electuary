@@ -17,6 +17,11 @@ use crate::{failed, Progress, ProgressListener, SendAmount, Sent, Server, Wallet
 
 /// A vault in the wallet.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct VaultInfo {
     /// What the other calls know it by.
     pub id: String,
@@ -35,6 +40,11 @@ pub struct VaultInfo {
 
 /// An invite to a vault, to show before joining.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct InviteDetails {
     /// The vault's name.
     pub name: String,
@@ -55,6 +65,11 @@ pub struct InviteDetails {
 
 /// A vault that isn't finished yet.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct VaultSetup {
     /// What the other calls know it by.
     pub id: String,
@@ -74,6 +89,15 @@ pub struct VaultSetup {
 
 /// What adding a cosigner's reply did.
 #[derive(Debug, Clone, uniffi::Enum)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )
+)]
 pub enum ReplyAdded {
     /// More replies are needed.
     Waiting { setup: VaultSetup },
@@ -83,6 +107,11 @@ pub enum ReplyAdded {
 
 /// One recipient of a payment.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct PaidTo {
     /// The address.
     pub address: String,
@@ -93,6 +122,11 @@ pub struct PaidTo {
 /// What a vault payment does, worked out from the payment itself and this wallet's own view of
 /// the chain. Show it, warnings included, before the user signs or sends.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize),
+    serde(rename_all = "camelCase")
+)]
 pub struct VaultPayment {
     /// The transaction's id.
     pub txid: String,
@@ -136,11 +170,15 @@ fn parse_coin(id: &str) -> Option<OutPoint> {
     parts.next().is_none().then_some(at)
 }
 
-fn phone(label: String) -> Me {
-    Me {
-        role: CosignerRole::Phone,
-        label,
-    }
+/// This device, as other cosigners see it. Vault messages have no kind for browsers, which mostly
+/// run on computers.
+fn this_device(label: String) -> Me {
+    let role = if cfg!(target_arch = "wasm32") {
+        CosignerRole::Desktop
+    } else {
+        CosignerRole::Phone
+    };
+    Me { role, label }
 }
 
 /// Report key derivation to an app's listener.
@@ -218,7 +256,7 @@ impl Wallet {
     }
 }
 
-#[uniffi::export]
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl Wallet {
     /// The wallet's vaults.
     pub fn vaults(&self) -> Vec<VaultInfo> {
@@ -267,7 +305,7 @@ impl Wallet {
             name,
             threshold,
             total: cosigners,
-            me: phone(label),
+            me: this_device(label),
             pool_size: addresses,
         };
         let progress = keys(listener, addresses);
@@ -330,7 +368,7 @@ impl Wallet {
             &*self.seed()?,
             self.network,
             &invite,
-            phone(label),
+            this_device(label),
             &progress,
             &mut OsRng,
         )?)

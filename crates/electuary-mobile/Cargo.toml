@@ -11,7 +11,8 @@ homepage.workspace = true
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+# The Rust library is for electuary-wasm, which shares this code.
+crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "uniffi-bindgen"
@@ -22,6 +23,8 @@ test = false
 [features]
 # Builds the tool that writes the Kotlin side.
 bindgen = ["uniffi/cli"]
+# Lets electuary-wasm hand the same records to JavaScript, with JavaScript's names.
+serde = ["dep:serde"]
 
 [dependencies]
 async-trait = "0.1"
@@ -31,10 +34,13 @@ electuary-xsl.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 hex = "0.4"
 rand_core = { version = "0.6", features = ["getrandom"] }
+serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1"
 thiserror = "2"
 # The generated Kotlin has to come from the same version as the library.
 uniffi = "=0.33.0"
+# The clock, in browsers too. Elsewhere it is the standard library's.
+web-time = "1"
 zeroize = "1"
 
 [dev-dependencies]
