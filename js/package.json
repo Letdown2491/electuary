@@ -1,6 +1,6 @@
 {
   "name": "electuary",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A private light wallet for Scruple, for browsers and browser extensions",
   "license": "MIT",
   "repository": {
