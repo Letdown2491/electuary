@@ -35,6 +35,11 @@ const MAINNET: &[(u64, &str, &str)] = &[
         "6214b655e34e9bc397f866f9db49e0071886a9418b0efef6d0b59e4e2ec5c88d",
         "d40103804b3dd637718e9da255ced066555f9cdd6a7897f14d5791d3fd0f6324",
     ),
+    (
+        2999,
+        "4e6e186aa96f104d070a7be626ae0756a2efd0c553ac460197d1d7b5d3271af1",
+        "74be9d3f4035874a0c0b099215fc06ae3fdd43f4f17a6b6b35f99f9ddd17c080",
+    ),
 ];
 const TESTNET: &[(u64, &str, &str)] = &[];
 
@@ -98,6 +103,6 @@ mod tests {
                 assert!(i == 0 || cps[i - 1].height < c.height);
             }
         }
-        assert_eq!(new_wallet_birthday(Network::Mainnet), 2_000);
+        assert_eq!(new_wallet_birthday(Network::Mainnet), 3_000);
     }
 }
