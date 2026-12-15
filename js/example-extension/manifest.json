@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Electuary example wallet",
+  "name": "Garner",
   "version": "0.4.0",
-  "description": "An example Scruple wallet built on Electuary's JavaScript library. Not for real savings.",
+  "description": "A private Scruple wallet, built on Electuary. An early example: not for real savings.",
   "background": {
     "service_worker": "background.js",
     "scripts": ["background.js"],
@@ -16,7 +16,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Electuary example wallet",
+    "default_title": "Garner",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png"
@@ -34,7 +34,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "example-wallet@electuary.xyz",
+      "id": "garner@electuary.xyz",
       "strict_min_version": "128.0"
     }
   }
