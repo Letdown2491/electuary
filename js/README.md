@@ -2,7 +2,7 @@
 
 A JavaScript library for building a private Scruple wallet in a browser extension or a web app. It finds payments, builds and signs transactions, and shares vaults, all in the browser. Servers never learn which addresses belong to the wallet.
 
-It's the same wallet code as the [Kotlin library](../kotlin), compiled to WebAssembly with [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen), with TypeScript types. Its tests run in Node.js, and it has been tried by hand in pages in Chromium, Firefox and WebKit (Safari's engine), and in a Chrome extension.
+It's the same wallet code as the [Kotlin library](../kotlin), compiled to WebAssembly with [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen), with TypeScript types. Its tests run in Node.js and in Chromium, Firefox and WebKit (Safari's engine), and [the example extension](example-extension) runs in Chrome and Firefox.
 
 Nobody has independently audited this code. Don't trust it with real savings yet.
 
@@ -17,6 +17,8 @@ await init();  // fetches electuary_bg.wasm from beside electuary.js
 ```
 
 In Node.js, or anywhere `fetch` can't reach the file, pass its bytes: `await init({ module_or_path: bytes })`.
+
+The TypeScript types use `Symbol.dispose`, so add `"esnext.disposable"` to `lib` in `tsconfig.json`, or set `skipLibCheck`.
 
 ## Use it
 
@@ -144,6 +146,6 @@ js/build.sh          # the library, into js/pkg
 cd js && npm test    # the tests, in Node.js
 ```
 
-`npm run test:browsers` runs the checks that depend on the browser (fetching across origins, redirects, aborting, workers) in headless Chromium, Firefox and WebKit. It needs `npm ci` and `npx playwright install --with-deps` first.
+`npm run test:types` checks that the TypeScript types allow what the guide shows. `npm run test:browsers` runs the checks that depend on the browser (fetching across origins, redirects, aborting, workers) in headless Chromium, Firefox and WebKit. It needs `npm ci` and `npx playwright install --with-deps` first. `npm run test:extension` drives [the example extension](example-extension) in Chromium against the public servers, after `example-extension/build.sh`.
 
 `JS=1 tools/devnet-e2e.sh` runs the bindings against a real Scruple node and Electuary server.

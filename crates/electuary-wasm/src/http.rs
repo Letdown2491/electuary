@@ -81,7 +81,7 @@ impl HttpServer {
     pub fn get(
         &self,
         path: String,
-        #[wasm_bindgen(unchecked_param_type = "AbortSignal")] signal: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "AbortSignal")] signal: Option<JsValue>,
     ) -> Promise {
         let inner = self.inner.clone();
         let work = async move { request(&inner, &path, None).await.map(Into::into) };
@@ -95,7 +95,7 @@ impl HttpServer {
         &self,
         path: String,
         body: Vec<u8>,
-        #[wasm_bindgen(unchecked_param_type = "AbortSignal")] signal: Option<JsValue>,
+        #[wasm_bindgen(unchecked_optional_param_type = "AbortSignal")] signal: Option<JsValue>,
     ) -> Promise {
         let inner = self.inner.clone();
         let work = async move { request(&inner, &path, Some(body)).await.map(Into::into) };
