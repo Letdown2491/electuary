@@ -144,4 +144,6 @@ js/build.sh          # the library, into js/pkg
 cd js && npm test    # the tests, in Node.js
 ```
 
+`npm run test:browsers` runs the checks that depend on the browser (fetching across origins, redirects, aborting, workers) in headless Chromium, Firefox and WebKit. It needs `npm ci` and `npx playwright install --with-deps` first.
+
 `JS=1 tools/devnet-e2e.sh` runs the bindings against a real Scruple node and Electuary server.

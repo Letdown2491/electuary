@@ -19,6 +19,9 @@ extern "C" {
 
 /// Longest pause a server can ask for before the wallet gives up on it, in seconds.
 const MAX_PAUSE_SECONDS: f64 = 30.0;
+/// The pause to take, once, when a busy server's `Retry-After` can't be read, in seconds. Browsers
+/// hide it from other origins unless the server exposes it, as servers before 0.4.0 don't.
+const UNSEEN_PAUSE_SECONDS: f64 = 5.0;
 /// Longest one request keeps trying, in milliseconds.
 const PATIENCE: f64 = 120_000.0;
 /// Longest one answer can take to arrive, in milliseconds.
@@ -156,6 +159,7 @@ async fn request(inner: &Inner, path: &str, body: Option<Vec<u8>>) -> Result<Vec
     let url = format!("{}{path}", inner.base);
     let give_up = now() + PATIENCE;
     let mut drops = 0;
+    let mut guessed = false;
     loop {
         // Requests overlap, so they all wait here. If the rest carried on, they'd use up the
         // server's allowance as it refilled and leave this one waiting.
@@ -189,9 +193,11 @@ async fn request(inner: &Inner, path: &str, body: Option<Vec<u8>>) -> Result<Vec
         let busy = answer.status == 429 || answer.status == 503;
         let pause = answer
             .retry_after
+            .or_else(|| (!guessed).then_some(UNSEEN_PAUSE_SECONDS))
             .map(|s| s.max(1.0))
             .filter(|&s| s <= MAX_PAUSE_SECONDS);
         if let (true, Some(pause)) = (busy, pause) {
+            guessed |= answer.retry_after.is_none();
             let until = now() + pause * 1_000.0;
             if until < give_up {
                 inner.resume_at.set(inner.resume_at.get().max(until));
