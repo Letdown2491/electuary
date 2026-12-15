@@ -155,11 +155,17 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Let browser wallets on any origin read responses. Nothing here depends on cookies.
+/// Let browser wallets on any origin read responses, and the pause asked for when the server is
+/// busy, which browsers otherwise hide from them. Nothing here depends on cookies.
 async fn cors(mut resp: Response) -> Response {
-    resp.headers_mut().insert(
+    let headers = resp.headers_mut();
+    headers.insert(
         header::ACCESS_CONTROL_ALLOW_ORIGIN,
         HeaderValue::from_static("*"),
+    );
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("retry-after"),
     );
     resp
 }
@@ -558,4 +564,20 @@ async fn send(socket: &mut WebSocket, msg: Message) -> bool {
         tokio::time::timeout(SEND_TIMEOUT, socket.send(msg)).await,
         Ok(Ok(()))
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn browsers_on_other_origins_can_read_answers_and_pauses() {
+        let resp = cors(text(StatusCode::TOO_MANY_REQUESTS, "slow down")).await;
+        let header = |name| resp.headers().get(name).and_then(|v| v.to_str().ok());
+        assert_eq!(header(header::ACCESS_CONTROL_ALLOW_ORIGIN), Some("*"));
+        assert_eq!(
+            header(header::ACCESS_CONTROL_EXPOSE_HEADERS),
+            Some("retry-after")
+        );
+    }
 }
