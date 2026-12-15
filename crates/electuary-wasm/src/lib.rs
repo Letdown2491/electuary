@@ -7,6 +7,7 @@
 mod http;
 mod js;
 mod phrase;
+mod signal;
 mod wallet;
 
 use electuary_mobile as m;
@@ -56,13 +57,23 @@ const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
 
 /// A whole number from JavaScript, such as an amount in grains.
 pub(crate) fn int(n: f64, what: &str) -> Result<u64, JsValue> {
-    if n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n <= MAX_SAFE {
+    whole(n, what, MAX_SAFE as u64, "2^53 - 1")
+}
+
+/// A whole number up to `max`, for a small Rust type such as a vault's threshold. Without the
+/// check, JavaScript would wrap 258 around to 2.
+pub(crate) fn int_up_to(n: f64, what: &str, max: u64) -> Result<u64, JsValue> {
+    whole(n, what, max, &max.to_string())
+}
+
+fn whole(n: f64, what: &str, max: u64, max_text: &str) -> Result<u64, JsValue> {
+    if n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n <= max as f64 {
         Ok(n as u64)
     } else {
-        Err(
-            js_sys::RangeError::new(&format!("{what} must be a whole number from 0 to 2^53 - 1"))
-                .into(),
-        )
+        Err(js_sys::RangeError::new(&format!(
+            "{what} must be a whole number from 0 to {max_text}"
+        ))
+        .into())
     }
 }
 

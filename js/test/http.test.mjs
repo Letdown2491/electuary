@@ -132,6 +132,10 @@ test("refusals differ from failures", async () => {
 
 test("only plain https addresses are accepted", () => {
   assert.equal(new HttpServer("https://example.org/").label(), "https://example.org");
+  // Labels show where requests really go.
+  assert.equal(new HttpServer("https://exаmple.org").label(), "https://xn--exmple-4nf.org");
+  assert.equal(new HttpServer("https://evil.org\\@example.org").label(), "https://evil.org/@example.org");
+  assert.equal(new HttpServer("HTTPS://Example.ORG:443/proxy/").label(), "https://example.org/proxy");
   for (const bad of ["http://example.org", "example.org", "https://", "https://a@b.org", "ftp://b.org", "", "https://b.org/?x", "https://b.org/#x"]) {
     assert.throws(() => new HttpServer(bad), Error, bad);
   }

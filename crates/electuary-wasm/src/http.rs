@@ -15,10 +15,6 @@ extern "C" {
     #[wasm_bindgen(catch, js_name = checkBase)]
     fn check_base(text: &str, allow_unencrypted: bool) -> Result<String, JsValue>;
     fn exchange(url: &str, body: Option<Uint8Array>, timeout_ms: f64, max_bytes: f64) -> JsValue;
-    #[wasm_bindgen(js_name = whenAborted)]
-    pub(crate) fn when_aborted(signal: &JsValue) -> Promise;
-    #[wasm_bindgen(js_name = newController)]
-    pub(crate) fn new_controller() -> JsValue;
 }
 
 /// Longest pause a server can ask for before the wallet gives up on it, in seconds.
@@ -86,7 +82,7 @@ impl HttpServer {
     ) -> Promise {
         let inner = self.inner.clone();
         let work = async move { request(&inner, &path, None).await.map(Into::into) };
-        future_to_promise(crate::wallet::abortable(signal, work))
+        future_to_promise(crate::signal::abortable(signal, work))
     }
 
     /// `POST` a binary body to a path, and return the body of a successful answer. A payment
@@ -100,12 +96,12 @@ impl HttpServer {
     ) -> Promise {
         let inner = self.inner.clone();
         let work = async move { request(&inner, &path, Some(body)).await.map(Into::into) };
-        future_to_promise(crate::wallet::abortable(signal, work))
+        future_to_promise(crate::signal::abortable(signal, work))
     }
 }
 
 /// An error a server object can throw: `refused` says the server answered and said no.
-pub(crate) fn server_error(message: &str, refused: bool) -> JsValue {
+pub(crate) fn throwable(message: &str, refused: bool) -> JsValue {
     let e = js_sys::Error::new(message);
     e.set_name("ServerError");
     let _ = Reflect::set(&e, &"refused".into(), &refused.into());
@@ -182,7 +178,7 @@ async fn request(inner: &Inner, path: &str, body: Option<Vec<u8>>) -> Result<Vec
                     drops += 1;
                     continue;
                 }
-                return Err(server_error(&e, false));
+                return Err(throwable(&e, false));
             }
         };
         inner.reached.set(true);
@@ -204,7 +200,7 @@ async fn request(inner: &Inner, path: &str, body: Option<Vec<u8>>) -> Result<Vec
         }
         let reason = format!("{} {}", answer.status, printable(&answer.body));
         let refused = (400..500).contains(&answer.status) && answer.status != 429;
-        return Err(server_error(reason.trim(), refused));
+        return Err(throwable(reason.trim(), refused));
     }
 }
 

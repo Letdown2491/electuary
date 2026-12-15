@@ -2,7 +2,7 @@
 
 A JavaScript library for building a private Scruple wallet in a browser extension or a web app. It finds payments, builds and signs transactions, and shares vaults, all in the browser. Servers never learn which addresses belong to the wallet.
 
-It's the same wallet code as the [Kotlin library](../kotlin), compiled to WebAssembly with [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen), with TypeScript types. It has been tested in pages in Chromium, Firefox and WebKit (Safari's engine), in a Chrome extension, and in Node.js.
+It's the same wallet code as the [Kotlin library](../kotlin), compiled to WebAssembly with [wasm-bindgen](https://github.com/rustwasm/wasm-bindgen), with TypeScript types. Its tests run in Node.js, and it has been tried by hand in pages in Chromium, Firefox and WebKit (Safari's engine), and in a Chrome extension.
 
 Nobody has independently audited this code. Don't trust it with real savings yet.
 
@@ -42,7 +42,13 @@ if (await userAccepts(payment.details())) await wallet.submit(servers, payment);
 
 Every call is documented in `pkg/electuary.d.ts`, vaults and fee increases included. [`devnet.test.mjs`](test/devnet.test.mjs) is a working example of nearly all of them.
 
-Amounts and heights are ordinary numbers. Errors are `Error`s named `WalletError`, with a `kind` such as `"busy"`, `"refused"` or `"unsure"`.
+Amounts and heights are ordinary numbers. What goes wrong is thrown, or rejects the promise, as one of these:
+
+- A `WalletError` from a wallet call, with a `kind`: `badPhrase`, `wrongPhrase`, `locked`, `busy`, `refused`, `unsure` or `failed`.
+- A `TypeError` or `RangeError` when an argument is the wrong type, or a number isn't a whole one in range. That's a mistake in the app.
+- A `ServerError` from `HttpServer`, when a server can't be reached or says no. Wallet calls turn these into `WalletError`s.
+- A plain `Error` from `encryptPhrase`, `decryptPhrase` and the `HttpServer` constructor, with a message to show.
+- Whatever an `AbortSignal` was aborted with.
 
 ## Rules for apps
 
@@ -62,9 +68,9 @@ Browsers stop background scripts and close tabs without asking, so save about ev
 
 **Keep one `Wallet` for the whole app.** Two opened from the same save would overwrite each other's changes. In an extension, that means the background script owns it, and popups and pages ask it for what they show.
 
-**Protect both halves.** The phrase can spend everything. Browsers have nothing like a phone's keystore, so ask the user for a password and store what `encryptPhrase(phrase, password)` gives. It takes a moment on purpose, to slow down anyone guessing. The saved wallet can't spend, but it lists every address and payment, so keep it in the extension's own storage, never in a web page's `localStorage` where other scripts on the page can read it.
+**Protect both halves.** Browser extensions are a favourite target for theft, through look-alike extensions, malicious updates and pages that trick users. The phrase can spend everything. Browsers have nothing like a phone's keystore, so ask the user for a password and store what `encryptPhrase(phrase, password)` gives. It takes a fraction of a second and 64 MB of memory on purpose, to slow down anyone guessing. WebAssembly never hands memory back, so the library keeps that 64 MB for as long as it's loaded: one more reason to keep it in the background script. The saved wallet can't spend, but it lists every address and payment, so keep it in the extension's own storage, never in a web page's `localStorage` where other scripts on the page can read it.
 
-**Wipe phrases.** They're `Uint8Array`s rather than strings so that you can: call `phrase.fill(0)` as soon as you're done. The library clears its own memory as it frees it. `lock()` the wallet to drop its keys when the user steps away, and `unlock(phrase)` with the decrypted phrase to pay again. JavaScript can't promise to wipe every copy of a string, so keep the password and the phrase in strings as briefly as you can.
+**Wipe phrases.** They're `Uint8Array`s rather than strings so that you can: call `phrase.fill(0)` as soon as you're done. The library clears its own memory as it frees it. `lock()` the wallet to drop its keys after a few minutes without use, and when the popup closes, and `unlock(phrase)` with the decrypted phrase to pay again. A locked wallet still syncs, though it can only watch addresses it has already made. JavaScript can't promise to wipe every copy of a string, so keep the password and the phrase in strings as briefly as you can.
 
 **Stop the sync before paying.** Only one call can change the wallet at a time, and the others throw a `WalletError` of kind `busy`. Pass an `AbortSignal` in `sync`'s options and abort it; that loses nothing.
 

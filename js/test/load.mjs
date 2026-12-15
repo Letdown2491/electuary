@@ -2,7 +2,10 @@
 import { readFile } from "node:fs/promises";
 import init from "../pkg/electuary.js";
 
-await init({ module_or_path: await readFile(new URL("../pkg/electuary_bg.wasm", import.meta.url)) });
+/** The WebAssembly instance's exports, for tests that look for leaks. */
+export const wasm = await init({
+  module_or_path: await readFile(new URL("../pkg/electuary_bg.wasm", import.meta.url)),
+});
 
 export * from "../pkg/electuary.js";
 
