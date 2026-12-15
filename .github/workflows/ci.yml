@@ -181,6 +181,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Check package.json has the crates' version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          test "$(jq -r .version js/package.json)" = "$version" ||
+            { echo "js/package.json should have version $version, as Cargo.toml does"; exit 1; }
+
       - name: Build the library and its JavaScript side
         run: js/build.sh
 
