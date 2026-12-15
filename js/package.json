@@ -28,7 +28,7 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.mjs\"",
     "test:browsers": "node browser-test/run.mjs",
     "test:types": "tsc -p typecheck",
     "test:extension": "node browser-test/extension.mjs"
