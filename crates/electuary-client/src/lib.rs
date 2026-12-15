@@ -14,6 +14,8 @@ pub mod checkpoints;
 pub mod cosign;
 pub mod live;
 pub mod pairing;
+#[cfg(feature = "password")]
+pub mod password;
 pub mod send;
 pub mod server;
 pub mod state;

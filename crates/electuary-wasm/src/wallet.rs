@@ -4,28 +4,22 @@ use std::future::Future;
 use std::sync::Arc;
 
 use electuary_mobile as m;
-use futures_util::future::{select, Either};
 use js_sys::{Function, Promise};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::{future_to_promise, JsFuture};
+use wasm_bindgen_futures::future_to_promise;
 
-use crate::{account, amount, error, int, js, network, number, to_js};
+use crate::{account, amount, error, int, int_up_to, js, network, number, to_js};
 
-/// Run `work`, giving up on it if `signal` (an `AbortSignal`) is aborted first.
-pub(crate) async fn abortable(
-    signal: Option<JsValue>,
-    work: impl Future<Output = Result<JsValue>> + 'static,
-) -> Result<JsValue> {
-    let Some(signal) = signal.filter(|s| !s.is_undefined() && !s.is_null()) else {
-        return work.await;
-    };
-    let aborted = JsFuture::from(crate::http::when_aborted(&signal));
-    match select(Box::pin(work), aborted).await {
-        Either::Left((done, _)) => done,
-        // Dropping the work hangs up its requests.
-        Either::Right((reason, _)) => Err(reason.err().unwrap_or(JsValue::UNDEFINED)),
+/// A wallet result as JavaScript: a plain object, or a thrown `WalletError`.
+trait IntoJs {
+    fn into_js(self) -> Result<JsValue>;
+}
+
+impl<T: Serialize> IntoJs for std::result::Result<T, m::WalletError> {
+    fn into_js(self) -> Result<JsValue> {
+        self.map(|v| to_js(&v)).map_err(error)
     }
 }
 
@@ -33,7 +27,7 @@ pub(crate) async fn abortable(
 fn promise<T: Serialize>(
     work: impl Future<Output = std::result::Result<T, m::WalletError>> + 'static,
 ) -> Promise {
-    future_to_promise(async move { work.await.map(|v| to_js(&v)).map_err(error) })
+    future_to_promise(async move { work.await.into_js() })
 }
 
 /// An open wallet. Keep one per wallet for the whole app, and run it in a worker or an
@@ -165,10 +159,13 @@ impl Wallet {
         };
         let signal = field("signal");
         let listener = js::listener(listener);
-        Ok(future_to_promise(abortable(signal, async move {
-            let report = wallet.sync(servers, listener).await.map_err(error)?;
-            Ok(to_js(&report))
-        })))
+        Ok(future_to_promise(crate::signal::abortable(
+            signal,
+            async move {
+                let report = wallet.sync(servers, listener).await.map_err(error)?;
+                Ok(to_js(&report))
+            },
+        )))
     }
 
     /// Check a server before the user adds it: that it answers, that it's on the wallet's network,
@@ -191,10 +188,7 @@ impl Wallet {
     /// Handle a binary message from a server's `/v1/stream` WebSocket.
     #[wasm_bindgen(js_name = onStreamMessage, unchecked_return_type = "StreamAction")]
     pub fn on_stream_message(&self, message: Vec<u8>) -> Result<JsValue> {
-        self.inner
-            .on_stream_message(message)
-            .map(|a| to_js(&a))
-            .map_err(error)
+        self.inner.on_stream_message(message).into_js()
     }
 
     /// An account's balance: the wallet's own when left out.
@@ -203,10 +197,7 @@ impl Wallet {
         &self,
         #[wasm_bindgen(unchecked_param_type = "Account")] which: Option<JsValue>,
     ) -> Result<JsValue> {
-        self.inner
-            .balance(account(which)?)
-            .map(|b| to_js(&b))
-            .map_err(error)
+        self.inner.balance(account(which)?).into_js()
     }
 
     /// An account's transactions, oldest first.
@@ -215,10 +206,7 @@ impl Wallet {
         &self,
         #[wasm_bindgen(unchecked_param_type = "Account")] which: Option<JsValue>,
     ) -> Result<JsValue> {
-        self.inner
-            .history(account(which)?)
-            .map(|h| to_js(&h))
-            .map_err(error)
+        self.inner.history(account(which)?).into_js()
     }
 
     /// An account's confirmed, unspent coins.
@@ -227,10 +215,7 @@ impl Wallet {
         &self,
         #[wasm_bindgen(unchecked_param_type = "Account")] which: Option<JsValue>,
     ) -> Result<JsValue> {
-        self.inner
-            .coins(account(which)?)
-            .map(|c| to_js(&c))
-            .map_err(error)
+        self.inner.coins(account(which)?).into_js()
     }
 
     /// The next address to be paid at. It stays the same until something pays it.
@@ -337,10 +322,7 @@ impl Wallet {
     /// is refused if it doesn't match the invite.
     #[wasm_bindgen(js_name = importVault, unchecked_return_type = "VaultInfo")]
     pub fn import_vault(&self, text: String) -> Result<JsValue> {
-        self.inner
-            .import_vault(text)
-            .map(|v| to_js(&v))
-            .map_err(error)
+        self.inner.import_vault(text).into_js()
     }
 
     /// A vault's backup, as JSON. Every cosigner should keep one: the recovery phrases alone
@@ -364,36 +346,32 @@ impl Wallet {
     pub fn create_vault(
         &self,
         name: String,
-        threshold: u8,
-        cosigners: u8,
+        threshold: f64,
+        cosigners: f64,
         label: String,
-        addresses: u16,
+        addresses: f64,
         #[wasm_bindgen(js_name = onProgress, unchecked_param_type = "(progress: Progress) => void")]
         on_progress: Option<Function>,
     ) -> Result<JsValue> {
+        let threshold = int_up_to(threshold, "threshold", u8::MAX.into())? as u8;
+        let cosigners = int_up_to(cosigners, "cosigners", u8::MAX.into())? as u8;
+        let addresses = int_up_to(addresses, "addresses", u16::MAX.into())? as u16;
         let listener = js::listener(on_progress);
         self.inner
             .create_vault(name, threshold, cosigners, label, addresses, listener)
-            .map(|s| to_js(&s))
-            .map_err(error)
+            .into_js()
     }
 
     /// Add a cosigner's reply to a vault this wallet is making.
     #[wasm_bindgen(js_name = addVaultReply, unchecked_return_type = "ReplyAdded")]
     pub fn add_vault_reply(&self, reply: String) -> Result<JsValue> {
-        self.inner
-            .add_vault_reply(reply)
-            .map(|r| to_js(&r))
-            .map_err(error)
+        self.inner.add_vault_reply(reply).into_js()
     }
 
     /// What an invite is for, to show before joining.
     #[wasm_bindgen(js_name = readVaultInvite, unchecked_return_type = "InviteDetails")]
     pub fn read_vault_invite(&self, invite: String) -> Result<JsValue> {
-        self.inner
-            .read_vault_invite(invite)
-            .map(|d| to_js(&d))
-            .map_err(error)
+        self.inner.read_vault_invite(invite).into_js()
     }
 
     /// Join a vault, and return the reply to send back. Add the finished vault its maker sends
@@ -415,7 +393,7 @@ impl Wallet {
     /// Vaults that aren't finished: ones this wallet is making, then ones it has joined.
     #[wasm_bindgen(js_name = vaultSetups, unchecked_return_type = "VaultSetup[]")]
     pub fn vault_setups(&self) -> Result<JsValue> {
-        self.inner.vault_setups().map(|s| to_js(&s)).map_err(error)
+        self.inner.vault_setups().into_js()
     }
 
     /// Give up on a vault that isn't finished. Returns whether it was there.
@@ -447,37 +425,27 @@ impl Wallet {
                 int(fee_rate, "feeRate")?,
                 coins,
             )
-            .map(|p| to_js(&p))
-            .map_err(error)
+            .into_js()
     }
 
     /// Check a payment a cosigner sent, and say what it does. Sync first.
     #[wasm_bindgen(js_name = reviewVaultPayment, unchecked_return_type = "VaultPayment")]
     pub fn review_vault_payment(&self, payment: String) -> Result<JsValue> {
-        self.inner
-            .review_vault_payment(payment)
-            .map(|p| to_js(&p))
-            .map_err(error)
+        self.inner.review_vault_payment(payment).into_js()
     }
 
     /// Sign a payment and keep it as open. Pass the returned one's message to the next cosigner,
     /// or send it if it's ready.
     #[wasm_bindgen(js_name = signVaultPayment, unchecked_return_type = "VaultPayment")]
     pub fn sign_vault_payment(&self, payment: String) -> Result<JsValue> {
-        self.inner
-            .sign_vault_payment(payment)
-            .map(|p| to_js(&p))
-            .map_err(error)
+        self.inner.sign_vault_payment(payment).into_js()
     }
 
     /// Keep a payment as open without signing it, adding any new signatures to the ones the wallet
     /// has. Its coins stay out of new payments until it's sent or cancelled.
     #[wasm_bindgen(js_name = keepVaultPayment, unchecked_return_type = "VaultPayment")]
     pub fn keep_vault_payment(&self, payment: String) -> Result<JsValue> {
-        self.inner
-            .keep_vault_payment(payment)
-            .map(|p| to_js(&p))
-            .map_err(error)
+        self.inner.keep_vault_payment(payment).into_js()
     }
 
     /// A vault's open payments.
@@ -486,10 +454,7 @@ impl Wallet {
         &self,
         #[wasm_bindgen(js_name = vaultId)] vault_id: String,
     ) -> Result<JsValue> {
-        self.inner
-            .open_vault_payments(vault_id)
-            .map(|p| to_js(&p))
-            .map_err(error)
+        self.inner.open_vault_payments(vault_id).into_js()
     }
 
     /// Drop an open payment, so its coins can be used again. Cosigners who already have it can

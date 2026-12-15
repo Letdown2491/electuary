@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
+use crate::signal::Controller;
 use crate::to_js;
 
 /// Any object with `label()`, `get(path)` and `post(path, body)`, such as an [`HttpServer`].
@@ -61,7 +62,7 @@ pub(crate) fn server(object: JsValue) -> Result<Arc<dyn m::Server>, JsValue> {
 
 /// What a server object threw, as the shared code's error. `refused: true` means the server
 /// answered and said no.
-fn server_error(e: JsValue) -> m::ServerError {
+fn caught(e: JsValue) -> m::ServerError {
     let field = |name: &str| Reflect::get(&e, &name.into()).unwrap_or(JsValue::UNDEFINED);
     let reason = field("message")
         .as_string()
@@ -74,37 +75,15 @@ fn server_error(e: JsValue) -> m::ServerError {
     }
 }
 
-/// Aborts its controller when dropped: the library has stopped waiting for the call.
-struct StopWaiting(Option<JsValue>);
-
-impl StopWaiting {
-    /// The call finished, so there's nothing to stop.
-    fn finished(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for StopWaiting {
-    fn drop(&mut self) {
-        let Some(controller) = &self.0 else { return };
-        if let Ok(abort) =
-            Reflect::get(controller, &"abort".into()).and_then(|f| f.dyn_into::<Function>())
-        {
-            let _ = abort.call0(controller);
-        }
-    }
-}
-
 async fn call(object: JsValue, name: &str, args: Array) -> Result<Vec<u8>, m::ServerError> {
-    let f = method(&object, name).map_err(server_error)?;
+    let f = method(&object, name).map_err(caught)?;
     // The last argument: a signal the app's code can use to stop when the library stops waiting.
-    let controller = crate::http::new_controller();
-    args.push(&Reflect::get(&controller, &"signal".into()).unwrap_or(JsValue::UNDEFINED));
-    let controller = StopWaiting(Some(controller));
-    let answer = f.apply(&object, &args).map_err(server_error)?;
+    let controller = Controller::new();
+    args.push(&controller.signal());
+    let answer = f.apply(&object, &args).map_err(caught)?;
     let answer = JsFuture::from(Promise::resolve(&answer)).await;
     controller.finished();
-    let answer = answer.map_err(server_error)?;
+    let answer = answer.map_err(caught)?;
     if answer.is_instance_of::<Uint8Array>() || answer.is_instance_of::<js_sys::ArrayBuffer>() {
         Ok(Uint8Array::new(&answer).to_vec())
     } else {

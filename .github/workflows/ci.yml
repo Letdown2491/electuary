@@ -173,7 +173,7 @@ jobs:
 
       - name: Install wasm-bindgen-cli at the version Cargo.lock names
         run: |
-          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          version=$(js/build.sh --wasm-bindgen-version)
           [ "$(wasm-bindgen --version 2>/dev/null)" = "wasm-bindgen $version" ] ||
             cargo install wasm-bindgen-cli --locked --version "$version"
 

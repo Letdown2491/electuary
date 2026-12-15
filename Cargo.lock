@@ -562,6 +562,8 @@ dependencies = [
 name = "electuary-client"
 version = "0.3.0"
 dependencies = [
+ "argon2",
+ "chacha20poly1305",
  "electuary-protocol",
  "electuary-xsl",
  "futures-util",
@@ -571,6 +573,7 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -623,8 +626,6 @@ dependencies = [
 name = "electuary-wallet"
 version = "0.3.0"
 dependencies = [
- "argon2",
- "chacha20poly1305",
  "clap",
  "dirs",
  "electuary-client",
@@ -647,9 +648,8 @@ dependencies = [
 name = "electuary-wasm"
 version = "0.3.0"
 dependencies = [
- "argon2",
  "async-trait",
- "chacha20poly1305",
+ "electuary-client",
  "electuary-mobile",
  "electuary-xsl",
  "futures-util",

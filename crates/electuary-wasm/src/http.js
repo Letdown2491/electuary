@@ -9,12 +9,13 @@ export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// The server's address without a trailing slash, or an error saying why it can't be used.
+// The server's address as the browser reads it, without a trailing slash, or an error saying why
+// it can't be used. Reading it first means the label shows where requests really go: a look-alike
+// Unicode domain shows as xn--, and a backslash as the slash browsers take it for.
 export function checkBase(text, allowUnencrypted) {
-  const base = String(text).trim().replace(/\/+$/, "");
   let url;
   try {
-    url = new URL(base);
+    url = new URL(String(text).trim());
   } catch {
     throw new Error(`${text} isn't a server address`);
   }
@@ -25,7 +26,7 @@ export function checkBase(text, allowUnencrypted) {
   if (!(url.protocol === "https:" || (allowUnencrypted && url.protocol === "http:"))) {
     throw new Error(`${text} doesn't start with https://`);
   }
-  return base;
+  return (url.origin + url.pathname).replace(/\/+$/, "");
 }
 
 // Make one request. Returns the answer's promise and a function that hangs up.
@@ -90,17 +91,4 @@ export function exchange(url, body, timeoutMs, maxBytes) {
     }
   })();
   return { promise, abort: () => controller.abort() };
-}
-
-// A promise that rejects with the signal's reason once it's aborted.
-export function whenAborted(signal) {
-  return new Promise((_, reject) => {
-    if (signal.aborted) reject(signal.reason);
-    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
-}
-
-// A controller for a call the library may stop waiting for.
-export function newController() {
-  return new AbortController();
 }

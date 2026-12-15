@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   Wallet, newPhrase, newWalletBirthday, checkAddress, encryptPhrase, decryptPhrase,
-  PHRASE_A, PHRASE_B, bytes, text,
+  PHRASE_A, PHRASE_B, bytes, text, wasm,
 } from "./load.mjs";
 
 const wallet = (phrase) => Wallet.create(bytes(phrase), "devnet");
@@ -103,6 +103,10 @@ test("numbers from JavaScript are checked", () => {
   assert.throws(() => w.preparePayment(address, { kind: "some" }, 1), TypeError);
   assert.throws(() => w.balance({ kind: "vault" }), TypeError);
   assert.throws(() => Wallet.create(bytes(PHRASE_A), "moon"), TypeError);
+  // Small numbers are checked too, rather than wrapped around (258 would make a 2-of-2 vault).
+  for (const [threshold, addresses] of [[258, 2], [-254, 2], [2.5, 2], [2, 65_538]]) {
+    assert.throws(() => w.createVault("x", threshold, 2, "a", addresses), RangeError);
+  }
 });
 
 test("stream messages say what to do", () => {
@@ -171,6 +175,27 @@ test("an aborted sync lets go of the wallet", async () => {
   // The app's own request is stopped too.
   await droppedP;
   assert.equal(w.forgetPending("00".repeat(32)), false);
+});
+
+test("syncs with signals leave nothing behind", async () => {
+  const w = wallet(PHRASE_A);
+  const added = [];
+  const kept = new AbortController().signal;
+  const add = kept.addEventListener.bind(kept);
+  const remove = kept.removeEventListener.bind(kept);
+  kept.addEventListener = (type, f, options) => { added.push(f); add(type, f, options); };
+  kept.removeEventListener = (type, f, options) => { added.splice(added.indexOf(f), 1); remove(type, f, options); };
+  const down = stub(() => Promise.reject(new Error("down")));
+  const syncs = async (n, signal) => {
+    for (let i = 0; i < n; i++) await thrown(() => w.sync([down], { signal: signal ?? new AbortController().signal }));
+  };
+  await syncs(3, kept);
+  assert.equal(added.length, 0);
+  // Each JavaScript value the library holds takes a slot in this table, so it grows if any leak.
+  await syncs(50);
+  const slots = wasm.__wbindgen_externrefs.length;
+  await syncs(2_000);
+  assert.equal(wasm.__wbindgen_externrefs.length, slots);
 });
 
 test("failures in the app's code are ordinary errors", async () => {
