@@ -168,7 +168,7 @@ jobs:
         with:
           node-version: 22
       - name: Test the widget and its copy on the website
-        run: node --test widget/test/
+        run: node --test "widget/test/*.test.mjs"
 
   js:
     name: JavaScript bindings (WebAssembly)

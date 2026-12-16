@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: 22
       - name: Check the donation widget the site serves
-        run: node --test widget/test/
+        run: node --test "widget/test/*.test.mjs"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
