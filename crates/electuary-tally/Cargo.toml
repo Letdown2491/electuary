@@ -1,0 +1,30 @@
+[package]
+name = "electuary-tally"
+description = "Counts donations to public Scruple addresses for the scruple-donate widget"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+homepage.workspace = true
+# Not on crates.io yet: it's run as a service, from releases or a checkout.
+publish = false
+
+[[bin]]
+name = "electuary-tally"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+clap = { version = "4.5", features = ["derive", "env"] }
+dirs = "6"
+electuary-client.workspace = true
+electuary-xsl.workspace = true
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[lints]
+workspace = true
