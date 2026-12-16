@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-client"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-mobile"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "electuary-client",
@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "electuary-xsl",
  "hex",
@@ -609,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "clap",
@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-tally"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "clap",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-wallet"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "dirs",
@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "electuary-client",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "electuary-xsl"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "bip39",
  "blake3",
