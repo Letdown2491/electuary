@@ -346,3 +346,119 @@ a:hover { color: var(--color-accent-text); }
 .term__caret { display: inline-block; width: 0.6em; height: 1.1em; vertical-align: text-bottom; background: var(--color-accent-2); animation: caret 1s steps(1, end) infinite; }
 @keyframes caret { 0% { opacity: 1; } 50% { opacity: 0; } }
 @media (max-width: 40rem) { .needs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Showcase: what's built on Electuary, with the donation widget's maker */
+.show-hero { align-items: end; }
+.jump { display: grid; border-top: var(--rule-hair) solid var(--color-rule); font-family: var(--font-mono); }
+.jump a { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--space-2xs) var(--space-md); min-height: 56px; padding-block: var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); text-decoration: none; }
+.jump a span:first-child { font-weight: 800; }
+.jump a span:last-child { font-size: var(--text-sm); color: var(--color-muted); }
+.jump a:hover span:first-child { color: var(--color-accent-text); }
+.maker { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: var(--space-2xl); }
+.maker__form { display: grid; gap: var(--space-md); }
+.choice-row { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-md) var(--space-xl); }
+.field { display: grid; gap: var(--space-xs); min-width: 0; }
+.field label, .choice legend { font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 800; }
+.field label span { font-weight: 500; color: var(--color-muted); }
+.field input { width: 100%; min-height: 44px; padding: 0 var(--space-md); border: var(--rule-hair) solid var(--color-muted); border-radius: 0; background: var(--color-paper-3); color: var(--color-ink); font-family: var(--font-mono); font-size: var(--text-sm); }
+.field input::placeholder { color: var(--color-muted); }
+.field input:hover { border-color: var(--color-ink-2); }
+.field input:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.field input[aria-invalid="true"] { border: var(--rule-bar) solid var(--color-warn); }
+.field__help { font-size: var(--text-sm); color: var(--color-muted); }
+.field__help.is-error { color: var(--color-warn); }
+.field-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); align-items: end; }
+/* Flowing rather than flex, so a group is as wide as its widest line, not its legend and buttons added up. */
+.choice { margin: 0; padding: 0; border: 0; min-width: 0; font-size: 0; }
+.choice legend { padding: 0 0 var(--space-xs); }
+.choice label { position: relative; display: inline-flex; align-items: center; vertical-align: top; min-height: 44px; margin: 0 var(--space-xs) var(--space-xs) 0; padding: 0 var(--space-md); border: var(--rule-hair) solid var(--color-muted); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 500; cursor: pointer; }
+.choice label:hover { border-color: var(--color-ink); }
+.choice label:has(input:checked) { background: var(--color-ink); border-color: var(--color-ink); color: var(--color-paper); font-weight: 800; }
+.choice label:has(input:focus-visible) { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.choice input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.choice:disabled label { opacity: 0.45; cursor: not-allowed; }
+.choice:disabled label:hover { border-color: var(--color-muted); }
+.choice__help { contain: inline-size; }
+.maker .choice label { padding: 0 var(--space-sm); }
+/* The preview is a canvas as tall as the form, whatever the layout, so a small widget doesn't leave a gap. */
+.maker__out { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: var(--space-md); min-width: 0; }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-items: start; align-content: center; padding: var(--space-xl) var(--space-lg); background: #eceae4; border: var(--rule-hair) solid var(--color-rule); }
+.stage > scruple-donate { width: 100%; }
+.stage > scruple-donate[layout="button"] { width: auto; }
+.stage[data-theme="dark"] { background: #2b2d29; }
+@media (prefers-color-scheme: dark) { .stage[data-theme="auto"] { background: #2b2d29; } }
+.stage__note { font-size: var(--text-sm); color: var(--color-muted); }
+/* The snippet, across the whole width under the form and the preview: the script once, then the box. */
+.snippet { display: grid; gap: var(--space-md); margin-top: var(--space-xl); padding-top: var(--space-lg); border-top: var(--rule-hair) solid var(--color-rule); }
+.snippet__top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-sm) var(--space-md); }
+.snippet__parts { display: grid; gap: var(--space-lg); }
+.snippet__part { display: grid; gap: var(--space-xs); align-content: start; min-width: 0; }
+.snippet__label { display: flex; align-items: center; gap: var(--space-xs); font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 800; }
+.snippet__label span { display: grid; place-items: center; width: 24px; height: 24px; background: var(--color-accent-2); color: var(--color-paper); font-size: var(--text-xs); }
+.snippet .cmd pre { font-size: var(--text-xs); white-space: pre; overflow-x: auto; overflow-wrap: normal; }
+.snippet__wait { font-size: var(--text-sm); color: var(--color-ink-2); }
+/* Too narrow for whole lines: break long values anywhere rather than at the indents. */
+@media (max-width: 48rem) { .snippet .cmd pre { white-space: pre-wrap; word-break: break-all; } }
+.maker__facts { margin-top: var(--space-2xl); }
+.project { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: var(--space-2xl); align-items: center; padding-block: var(--space-2xl); border-top: var(--rule-hair) solid var(--color-rule); }
+.project--wide { grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); padding-block: 0; border-top: 0; }
+.project__text { display: grid; gap: var(--space-md); justify-items: start; }
+.project__text h3 { font-size: var(--text-2xl); }
+.project__text h2 { margin-bottom: 0; }
+.project__text > p { color: var(--color-ink-2); max-width: 60ch; }
+.project__facts { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; border-top: var(--rule-hair) solid var(--color-rule); }
+.project__facts div { padding: var(--space-sm) var(--space-md) var(--space-sm) 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
+.project__facts dt { font-size: var(--text-sm); color: var(--color-muted); }
+.project__facts dd { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 800; color: var(--color-accent-2); }
+.project__text > .project__more { font-size: var(--text-sm); color: var(--color-ink-2); }
+.project__shots { display: flex; justify-content: center; gap: var(--space-lg); min-width: 0; }
+.project__shots img { border: var(--rule-hair) solid var(--color-rule); box-shadow: var(--shadow-card); }
+.project__shots--phones img { width: min(46%, 270px); }
+.project__shots--popup { gap: var(--space-md); }
+.project__shots--popup img { min-width: 0; }
+.project__shots--popup img:first-child { flex: 374 1 0; }
+.project__shots--popup img:last-child { flex: 526 1 0; }
+.project__shots--screen img { width: 100%; }
+.show-note { margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: var(--rule-hair) solid var(--color-rule); color: var(--color-ink-2); }
+.show-add h2 { margin-bottom: var(--space-md); }
+.show-add p { max-width: 64ch; font-size: var(--text-lead); color: var(--color-ink-2); }
+@media (max-width: 64rem) {
+  .maker, .project, .project--wide { grid-template-columns: minmax(0, 1fr); }
+  .maker__out { position: static; }
+  .project--wide .project__shots { order: -1; }
+}
+@media (max-width: 40rem) {
+  .field-pair, .project__facts { grid-template-columns: minmax(0, 1fr); }
+  .stage { padding: var(--space-md) var(--space-sm); }
+}
+
+/* Build page: pick a platform, then see only its guide. Pure CSS, so it works without script;
+   site.js only keeps the address's #rust, #android or #web in step. */
+.status-hero.build-hero { padding-bottom: 0; }
+.pick { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-md); }
+.pick__tile { position: relative; display: grid; gap: var(--space-xs); align-content: start; padding: var(--space-lg); border: var(--rule-bar) solid var(--color-ink); background: var(--color-paper-2); cursor: pointer; transition: background-color var(--dur-micro) steps(1), color var(--dur-micro) steps(1); }
+.pick__tile:hover { background: var(--color-paper-3); }
+.pick__tile input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.pick__tile:has(input:focus-visible) { outline: 3px solid var(--color-focus); outline-offset: 3px; }
+.pick__tile:has(input:checked) { background: var(--color-ink); color: var(--color-paper); }
+.pick__name { font-family: var(--font-mono); font-size: var(--text-title); font-weight: 800; line-height: 1.15; letter-spacing: -0.02em; }
+.pick__what { color: var(--color-ink-2); }
+.pick__tag { margin-top: var(--space-sm); font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); }
+.pick__tile:has(input:checked) :is(.pick__what, .pick__tag) { color: inherit; opacity: 0.8; }
+.pick__hint { margin-top: var(--space-lg); color: var(--color-ink-2); max-width: 64ch; }
+.pick__other { margin-top: var(--space-2xl); color: var(--color-ink-2); max-width: 72ch; }
+.stack { display: none; margin-top: var(--space-2xl); }
+.stack__intro { margin-bottom: var(--space-xl); font-size: var(--text-lead); color: var(--color-ink-2); max-width: 64ch; }
+.pick-section:has(input[value="rust"]:checked) [data-stack="rust"],
+.pick-section:has(input[value="android"]:checked) [data-stack="android"],
+.pick-section:has(input[value="web"]:checked) [data-stack="web"] { display: block; }
+.pick-section:has(.pick input:checked) .pick__hint { display: none; }
+.how { counter-reset: step; }
+.how > li > h3::before { counter-increment: step; content: counter(step, decimal-leading-zero); display: block; margin-bottom: var(--space-xs); font-size: var(--text-sm); color: var(--color-muted); }
+.ticks { margin: 0; padding-left: 1.25em; display: grid; gap: var(--space-sm); color: var(--color-ink-2); }
+.ticks strong { color: var(--color-ink); }
+@media (max-width: 48rem) { .pick { grid-template-columns: minmax(0, 1fr); } }
+.check { display: inline-flex; align-items: center; gap: var(--space-sm); min-height: 44px; font-family: var(--font-mono); font-size: var(--text-sm); cursor: pointer; }
+.check input { width: 20px; height: 20px; margin: 0; accent-color: var(--color-ink); cursor: pointer; }
+.check input:focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
+.section-intro--wide { max-width: none; }

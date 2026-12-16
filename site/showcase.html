@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Built on Electuary</title>
+<meta name="description" content="Things built on Electuary: Garner Wallet for Android and browsers, the network status page, and a donation box for any website, with its maker built in.">
+<meta name="referrer" content="no-referrer">
+<link rel="canonical" href="https://electuary.xyz/showcase.html">
+<meta name="theme-color" content="#13110c">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Electuary">
+<meta property="og:locale" content="en_GB">
+<meta property="og:title" content="Built on Electuary">
+<meta property="og:description" content="Things built on Electuary: Garner Wallet for Android and browsers, the network status page, and a donation box for any website, with its maker built in.">
+<meta property="og:url" content="https://electuary.xyz/showcase.html">
+<meta property="og:image" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:secure_url" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Built on Electuary">
+<meta name="twitter:description" content="Things built on Electuary: Garner Wallet for Android and browsers, the network status page, and a donation box for any website, with its maker built in.">
+<meta name="twitter:image" content="https://electuary.xyz/img/share.jpg">
+<meta name="twitter:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/chivo-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="widget/0.1.0/scruple-donate.js" defer></script>
+<script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="slab">
+  <div class="container slab__row">
+    <a class="wordmark" href="./" aria-label="Electuary home">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" fill="none" stroke="currentColor" stroke-width="3"/><path fill="currentColor" d="M8 8h16v3.5H8zM8 14.25h9v3.5H8zM8 20.5h16V24H8z"/><path class="mark__hit" d="M19.75 14.25h4.25v3.5h-4.25z"/></svg>
+      <span>electuary</span>
+    </a>
+    <nav class="slab__nav" aria-label="Main">
+      <a href="showcase.html" aria-current="page">Showcase</a>
+      <a href="build.html">Build</a>
+      <a href="./#run">Run a server</a>
+      <a href="status.html">Status</a>
+      <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+    </nav>
+    <a class="btn btn--primary slab__cta" href="showcase.html#wallets">Get a wallet</a>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Main, small screens">
+        <a href="showcase.html#wallets">Get a wallet</a>
+        <a href="showcase.html" aria-current="page">Showcase</a>
+        <a href="build.html">Build</a>
+        <a href="./#run">Run a server</a>
+        <a href="status.html">Status</a>
+        <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+      </nav>
+    </details>
+  </div>
+</header>
+
+<main id="main">
+  <section class="container status-hero show-hero">
+    <div>
+      <h1>Built on Electuary</h1>
+      <p class="lead">Wallets, tools and a donation box that reach Scruple through Electuary. Use them, or read their code and build your own.</p>
+    </div>
+    <nav class="jump" aria-label="On this page">
+      <a href="#donate"><span>Donation widget</span><span>For any website</span></a>
+      <a href="#wallets"><span>Garner Wallet</span><span>Android, Chrome and Firefox</span></a>
+      <a href="#status"><span>Network status</span><span>Every public server, live</span></a>
+    </nav>
+  </section>
+
+  <section class="band" id="donate" aria-labelledby="donate-head">
+    <div class="container">
+      <h2 id="donate-head">Donation widget</h2>
+      <p class="section-intro section-intro--wide">Two lines of HTML put a Scruple donation box on any website, with nothing to install. Fill in the form to customize it and make it yours.</p>
+
+      <div class="maker" data-maker>
+        <form class="maker__form" data-maker-form>
+          <div class="field">
+            <label for="m-address">Your address</label>
+            <input id="m-address" name="address" type="text" placeholder="xsl1…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="m-address-help">
+            <p class="field__help" id="m-address-help">Use an address only for donations. Every payment to it counts toward the total.</p>
+            <label class="check"><input type="checkbox" name="showaddress"> Show the address in the widget</label>
+          </div>
+          <div class="field">
+            <label for="m-label">Heading</label>
+            <input id="m-label" name="label" type="text" maxlength="80" placeholder="Donate with Scruple">
+          </div>
+          <div class="field-pair">
+            <div class="field">
+              <label for="m-goal">Goal <span>optional</span></label>
+              <input id="m-goal" name="goal" type="text" inputmode="decimal" placeholder="1000" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="m-amounts">Suggested amounts <span>optional</span></label>
+              <input id="m-amounts" name="amounts" type="text" inputmode="decimal" value="0.01, 0.1, 1" placeholder="0.01, 0.1, 1" autocomplete="off">
+            </div>
+          </div>
+          <div class="choice-row">
+            <fieldset class="choice" data-tally disabled aria-describedby="m-tally-help">
+              <legend>Goal progress counted by</legend>
+              <label><input type="radio" name="tally" value="ours" checked> electuary.xyz</label>
+              <label><input type="radio" name="tally" value="own"> Your own server</label>
+              <p class="field__help choice__help" id="m-tally-help">Set a goal to show progress toward it.</p>
+            </fieldset>
+            <fieldset class="choice">
+              <legend>Amounts in</legend>
+              <label><input type="radio" name="unit" value="xsl" checked> XSL</label>
+              <label><input type="radio" name="unit" value="grains"> Grains</label>
+            </fieldset>
+          </div>
+          <div class="field" data-own-server hidden>
+            <label for="m-server">Your tally server</label>
+            <input id="m-server" name="server" type="url" placeholder="https://tally.example.org" autocomplete="off" spellcheck="false" aria-describedby="m-server-help">
+            <p class="field__help" id="m-server-help">The address your tally server answers on, without /v1/tally.</p>
+          </div>
+          <div class="choice-row">
+            <fieldset class="choice">
+              <legend>Layout</legend>
+              <label><input type="radio" name="layout" value="card" checked> Card</label>
+              <label><input type="radio" name="layout" value="compact"> Compact</label>
+              <label><input type="radio" name="layout" value="button"> Button</label>
+            </fieldset>
+            <fieldset class="choice">
+              <legend>Theme</legend>
+              <label><input type="radio" name="theme" value="auto" checked> System (auto)</label>
+              <label><input type="radio" name="theme" value="light"> Light</label>
+              <label><input type="radio" name="theme" value="dark"> Dark</label>
+            </fieldset>
+          </div>
+        </form>
+
+        <div class="maker__out">
+          <div class="stage" data-stage aria-label="Preview" role="region">
+            <scruple-donate data-preview address="xsl1p6kz4kcr9msg72lkkxzvhtfzs5uuehrvszcjag9tgl9mced32xqkqrrw5r0" label="Support Electuary" amounts="0.01,0.1,1"></scruple-donate>
+          </div>
+          <p class="stage__note" data-example-note>Until you add your address, the preview shows Electuary’s own. Gifts to it support the project.</p>
+        </div>
+      </div>
+
+      <div class="snippet" aria-labelledby="snippet-head">
+        <div class="snippet__top">
+          <h3 id="snippet-head">Your snippet</h3>
+          <span data-snippet-ready hidden><button class="btn btn--quiet" type="button" data-copy="" data-snippet-both hidden>Copy both</button></span>
+        </div>
+        <p class="snippet__wait" data-snippet-wait>Add your address to get your snippet.</p>
+        <div class="snippet__parts" data-snippet-ready hidden>
+          <div class="snippet__part">
+            <p class="snippet__label"><span aria-hidden="true">1</span> Once, anywhere on your page</p>
+            <div class="cmd">
+              <pre><code data-snippet-script></code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+          </div>
+          <div class="snippet__part">
+            <p class="snippet__label"><span aria-hidden="true">2</span> Where the box should go</p>
+            <div class="cmd">
+              <pre><code data-snippet-box></code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="guide guide--four maker__facts">
+        <div><h3>It can’t be redirected</h3><p>The address and QR code come from your page. The tally server only supplies a number, so it couldn’t send donations elsewhere even if it were hacked.</p></div>
+        <div><h3>Works with wallets</h3><p>The QR code and “Open in wallet” use Scruple’s <code>scruple:</code> payment links, which Garner and Scruple’s Android wallet open.</p></div>
+        <div><h3>Fits your site</h3><p>Pick a layout and theme above, or restyle it with CSS variables such as <code>--donate-accent</code>. It works under strict content security policies.</p></div>
+        <div><h3>Free and open</h3><p>MIT licensed, about 13 KB compressed, and loads nothing else. <a href="https://github.com/Letdown2491/electuary/tree/main/widget">Read the code</a>, host your own copy, or <a href="https://github.com/Letdown2491/electuary/tree/main/crates/electuary-tally">run your own tally server</a>.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="container section" id="wallets" aria-labelledby="wallets-head">
+    <h2 id="wallets-head">Garner Wallet</h2>
+    <p class="section-intro">A small wallet for Scruple that never tells servers which addresses are yours. It restores from the same 24 words as Scruple’s own wallets. Nobody has audited it yet, so start with a small amount.</p>
+
+    <article class="project">
+      <div class="project__shots project__shots--phones">
+        <img src="img/showcase/garner-android-home.webp" width="540" height="1200" alt="Garner for Android’s home screen: a balance of 12.48 XSL, the last 24 blocks with two servers agreeing, and recent payments." loading="lazy">
+        <img src="img/showcase/garner-android-payment.webp" width="540" height="1200" alt="The details of a payment Garner sent: amount, address, fee, block and confirmations." loading="lazy">
+      </div>
+      <div class="project__text">
+        <h3>Garner for Android</h3>
+        <p>Makes or restores a wallet, sends and receives, scans payment QR codes, and shows new payments within seconds while it’s open. It checks for payments every six hours in the background, and encrypts the recovery phrase with a key held in the phone’s secure hardware.</p>
+        <dl class="project__facts">
+          <div><dt>Runs on</dt><dd>Android 8.0 or newer, 64-bit ARM</dd></div>
+          <div><dt>Built with</dt><dd>The Kotlin library</dd></div>
+        </dl>
+        <p class="actions">
+          <a class="btn btn--primary" href="https://zapstore.dev/apps/xyz.electuary.garner">Get it on Zapstore</a>
+          <a class="btn" href="https://github.com/Letdown2491/garner-wallet/releases/latest">Download the APK</a>
+        </p>
+        <p class="project__more"><a href="https://github.com/Letdown2491/garner-wallet">Source code and install guide</a></p>
+      </div>
+    </article>
+
+    <article class="project">
+      <div class="project__shots project__shots--popup">
+        <img src="img/showcase/garner-browser-home.webp" width="374" height="722" alt="Garner’s browser popup: a balance of 11.45 XSL, Receive and Send buttons, and recent payments." loading="lazy">
+        <img src="img/showcase/garner-browser-payment.webp" width="526" height="722" alt="The details of a payment Garner sent from the browser: amount, address, fee, block and confirmations." loading="lazy">
+      </div>
+      <div class="project__text">
+        <h3>Garner for browsers</h3>
+        <p>Garner as an extension for Chrome and Firefox. It syncs in the background, keeps the recovery phrase encrypted with your password, opens <code>scruple:</code> payment links, and shows payments within seconds while its popup is open. It does everything the Android app does except scan QR codes.</p>
+        <dl class="project__facts">
+          <div><dt>Runs in</dt><dd>Chrome, Firefox and browsers built on them</dd></div>
+          <div><dt>Built with</dt><dd>The JavaScript library</dd></div>
+        </dl>
+        <p class="actions">
+          <a class="btn btn--primary" href="https://github.com/Letdown2491/garner-extension/releases/latest">Download it</a>
+        </p>
+        <p class="project__more">It isn’t in the browser stores yet. <a href="https://github.com/Letdown2491/garner-extension#try-it">The guide</a> shows how to add it.</p>
+      </div>
+    </article>
+
+    <p class="show-note">Prefer the command line? Try the <a href="./#use">reference wallet</a>.</p>
+  </section>
+
+  <section class="band" id="status" aria-labelledby="status-head">
+    <div class="container">
+      <article class="project project--wide">
+        <div class="project__text">
+          <h2 id="status-head">Network status</h2>
+          <p>A live board of every public Electuary server: whether it’s up, which block it’s on, its fees, and whether the servers agree. Below it, new blocks appear as they’re found, over a server’s live stream.</p>
+          <p>It’s a plain web page with no backend, asking each server directly, so its code is a good start for monitors, dashboards and bots.</p>
+          <p class="actions">
+            <a class="btn btn--primary" href="status.html">Open the status page</a>
+          </p>
+          <p class="project__more">Code: <a href="https://github.com/Letdown2491/electuary/blob/main/site/status.js">the server board</a> and <a href="https://github.com/Letdown2491/electuary/blob/main/site/blocks.js">the latest blocks</a>.</p>
+        </div>
+        <div class="project__shots project__shots--screen">
+          <img src="img/showcase/status.webp" width="1200" height="1084" alt="The network status page: two servers, both healthy and at the same block, with the latest blocks listed beneath." loading="lazy">
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <section class="container section show-add" aria-labelledby="add-head">
+    <h2 id="add-head">Add yours</h2>
+    <p>Built a wallet, a shop checkout, a bot or anything else on Electuary? <a href="https://github.com/Letdown2491/electuary/issues/new">Open an issue</a> with a link and a screenshot, and it can go on this page. <a href="build.html">Start building</a> if you haven’t yet.</p>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <p class="footer__statement">Free to build on, under the MIT license.</p>
+    <nav class="footer__links" aria-label="Project">
+      <a href="https://github.com/Letdown2491/electuary">Source code</a>
+      <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
+      <a href="status.html">Network status</a>
+      <a href="showcase.html">Showcase</a>
+      <a href="build.html">Build on it</a>
+      <a href="./#how">How it works</a>
+      <a href="./#faq">Questions</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">Server guide</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
+      <a href="https://scruple.money/">Scruple</a>
+    </nav>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+<script src="showcase.js" defer></script>
+</body>
+</html>

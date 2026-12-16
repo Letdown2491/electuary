@@ -42,23 +42,21 @@
       <span>electuary</span>
     </a>
     <nav class="slab__nav" aria-label="Main">
-      <a href="./#how">How it works</a>
+      <a href="showcase.html">Showcase</a>
+      <a href="build.html" aria-current="page">Build</a>
       <a href="./#run">Run a server</a>
-      <a href="build.html" aria-current="page">Build on it</a>
-      <a href="./#faq">Questions</a>
       <a href="status.html">Status</a>
       <a href="https://github.com/Letdown2491/electuary">GitHub</a>
     </nav>
-    <a class="btn btn--primary slab__cta" href="./#use">Try it</a>
+    <a class="btn btn--primary slab__cta" href="showcase.html#wallets">Get a wallet</a>
     <details class="menu">
       <summary>Menu</summary>
       <nav aria-label="Main, small screens">
-        <a href="./#how">How it works</a>
-        <a href="./#use">Try it</a>
+        <a href="showcase.html#wallets">Get a wallet</a>
+        <a href="showcase.html">Showcase</a>
+        <a href="build.html" aria-current="page">Build</a>
         <a href="./#run">Run a server</a>
-        <a href="build.html" aria-current="page">Build on it</a>
-        <a href="./#faq">Questions</a>
-        <a href="status.html">Network status</a>
+        <a href="status.html">Status</a>
         <a href="https://github.com/Letdown2491/electuary">GitHub</a>
       </nav>
     </details>
@@ -69,107 +67,253 @@
   <section class="container status-hero build-hero">
     <div>
       <h1>Build on Electuary</h1>
-      <p class="lead">Wallets, checkouts, alerts and dashboards can all reach Scruple through Electuary, with no node to run.</p>
-      <p class="build-hero__actions">
-        <a class="btn btn--primary" href="https://github.com/Letdown2491/electuary/tree/main/crates/electuary-client">Client library</a>
-        <a class="btn" href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol spec</a>
-      </p>
+      <p class="lead">Wallets, checkouts, alerts and dashboards can all reach Scruple through Electuary, with no node to run. The client library finds payments, checks servers and signs on the device, so servers never learn which addresses are your users’.</p>
     </div>
-    <figure class="trait">
-      <pre><code>pub trait Server {
-    fn label(&amp;self) -&gt; String;
-    async fn get(&amp;self, path: &amp;str)
-        -&gt; Result&lt;Vec&lt;u8&gt;, Error&gt;;
-    async fn post(
-        &amp;self,
-        path: &amp;str,
-        body: &amp;[u8],
-    ) -&gt; Result&lt;Vec&lt;u8&gt;, Error&gt;;
-}</code></pre>
-      <figcaption>The networking your app writes: GET and POST with its own HTTP client, and a name for error messages. See <a href="https://github.com/Letdown2491/electuary/blob/main/crates/electuary-wallet/src/http.rs">the reference wallet’s version</a>.</figcaption>
-    </figure>
   </section>
 
-  <section class="band" aria-labelledby="ideas-head">
+  <section class="container section pick-section" aria-labelledby="pick-head" id="start">
+    <h2 id="pick-head">What are you building with?</h2>
+    <fieldset class="pick" data-pick>
+      <legend class="visually-hidden">Platform</legend>
+      <label class="pick__tile">
+        <input type="radio" name="platform" value="rust">
+        <span class="pick__name">Rust</span>
+        <span class="pick__what">Servers, desktop apps, command-line tools and bots.</span>
+        <span class="pick__tag">crates.io</span>
+      </label>
+      <label class="pick__tile">
+        <input type="radio" name="platform" value="android">
+        <span class="pick__name">Android</span>
+        <span class="pick__what">Phone wallets and apps, in Kotlin.</span>
+        <span class="pick__tag">Kotlin library</span>
+      </label>
+      <label class="pick__tile">
+        <input type="radio" name="platform" value="web">
+        <span class="pick__name">Web and Node.js</span>
+        <span class="pick__what">Web apps, browser extensions and Node.js, in JavaScript or TypeScript.</span>
+        <span class="pick__tag">npm</span>
+      </label>
+    </fieldset>
+    <p class="pick__hint">Pick one to see how to add Electuary, a short example, and what your app still has to do. Only taking donations on a website? The <a href="showcase.html#donate">donation widget</a> needs no code at all.</p>
+
+    <div class="stack" data-stack="rust">
+      <p class="stack__intro">The library itself. It does no file or network I/O of its own, so it runs anywhere Rust does, WebAssembly included: your app brings its HTTP client and its storage.</p>
+      <ol class="rows how">
+        <li>
+          <h3>Add it</h3>
+          <div class="rows__body">
+            <p>From crates.io, with a source of randomness for making keys and choosing decoys:</p>
+            <div class="cmd">
+              <pre><code>cargo add electuary-client electuary-xsl
+cargo add rand_core@0.6 --features getrandom</code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+          </div>
+        </li>
+        <li>
+          <h3>Connect it</h3>
+          <div class="rows__body">
+            <p>Implement <code>Server</code>: GET and POST with the HTTP client you already use, and a name for error messages. When a server answers 429 or 503 with <code>Retry-After</code>, wait that long and try again. The <a href="https://github.com/Letdown2491/electuary/blob/main/crates/electuary-wallet/src/http.rs">reference wallet’s version</a> uses reqwest.</p>
+            <div class="cmd">
+              <pre><code>pub trait Server {
+    fn label(&amp;self) -&gt; String;
+    async fn get(&amp;self, path: &amp;str) -&gt; Result&lt;Vec&lt;u8&gt;, Error&gt;;
+    async fn post(&amp;self, path: &amp;str, body: &amp;[u8]) -&gt; Result&lt;Vec&lt;u8&gt;, Error&gt;;
+}</code></pre>
+            </div>
+          </div>
+        </li>
+        <li>
+          <h3>Use it</h3>
+          <div class="rows__body">
+            <p>Make a wallet, catch up with the chain, and read its balance. <code>WalletState</code> is everything the wallet knows apart from its seed, and it serializes with serde.</p>
+            <div class="cmd">
+              <pre><code>let seed = MasterSeed::from_phrase(&amp;phrase)?;
+let mut state = WalletState {
+    birthday: Some(new_wallet_birthday(Network::Mainnet)),
+    ..WalletState::new(Network::Mainnet)
+};
+
+let servers = [MyServer::new("https://node1.electuary.xyz"), MyServer::new("https://electuary.ruxit.tech")];
+let opts = SyncOptions {
+    now: unix_now(),
+    decoys_per_match: 1,
+    checkpoints: release_checkpoints(Network::Mainnet),
+    keep_blocks: KEEP_BLOCKS,
+    spare_keys: 0,
+};
+let report = sync(&amp;mut state, Some(&amp;seed), &amp;servers, &amp;opts, &amp;mut OsRng, |_, _| {}).await?;
+let spendable = state.balance()?.spendable; // in grains: 1 XSL is 100,000,000</code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+            <p><code>build_payment</code> makes and signs a payment, and <code>server::submit_tx</code> sends it.</p>
+          </div>
+        </li>
+        <li>
+          <h3>Your app’s part</h3>
+          <div class="rows__body">
+            <ul class="ticks">
+              <li><strong>Save</strong> the state after every sync, even one that failed: the next carries on from there. Keep the recovery phrase encrypted. Apps with no keystore can use the library’s <code>password</code> feature.</li>
+              <li><strong>Follow along</strong>, if you want payments the moment they’re sent: keep a WebSocket open to <code>wss://&lt;server&gt;/v1/stream</code> and pass its mempool batches to <code>match_batch</code>.</li>
+              <li><strong>Ship at least two servers</strong>, run by different people, so each checks the others. The <a href="status.html">status page</a> lists the public ones.</li>
+              <li><strong>Follow the <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md#9-privacy-rules-for-wallets">privacy rules for wallets</a></strong>, on decoys, request timing and submitting payments.</li>
+            </ul>
+          </div>
+        </li>
+        <li>
+          <h3>Learn more</h3>
+          <div class="rows__body">
+            <p>The <a href="https://docs.rs/electuary-client">API documentation</a> on docs.rs, and the <a href="https://github.com/Letdown2491/electuary/tree/main/crates/electuary-wallet">reference wallet</a>, a complete command-line app with vaults.</p>
+          </div>
+        </li>
+      </ol>
+    </div>
+
+    <div class="stack" data-stack="android">
+      <p class="stack__intro">A Kotlin library that does everything the Rust one does, with its own networking. It needs Android 8.0 or newer on a 64-bit ARM phone, and catching up after a day away takes about a second.</p>
+      <ol class="rows how">
+        <li>
+          <h3>Add it</h3>
+          <div class="rows__body">
+            <p>Download <code>electuary-android-&lt;version&gt;.aar</code> from a <a href="https://github.com/Letdown2491/electuary/releases">release</a>, put it in your app’s <code>libs</code> folder, and add it with the two libraries it uses:</p>
+            <div class="cmd">
+              <pre><code>dependencies {
+    implementation(files("libs/electuary-android-&lt;version&gt;.aar"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
+}</code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+          </div>
+        </li>
+        <li>
+          <h3>Use it</h3>
+          <div class="rows__body">
+            <p>Make a wallet, catch up with the chain, get paid and pay. Nothing is sent until <code>submit</code>.</p>
+            <div class="cmd">
+              <pre><code>val phrase = newPhrase()  // show it to the user, then wipe it
+val wallet = Wallet.create(phrase, Network.MAINNET, newWalletBirthday(Network.MAINNET))
+
+val servers = listOf(HttpServer("https://node1.electuary.xyz"), HttpServer("https://electuary.ruxit.tech"))
+val report = withContext(Dispatchers.Default) { wallet.sync(servers, null) }
+
+val address = wallet.receiveAddress(Account.Main)
+val balance = wallet.balance(Account.Main).spendable  // in grains: 1 XSL is 100,000,000
+
+val payment = wallet.preparePayment(recipient, SendAmount.Exact(150_000_000uL), feeRates(servers).normal)
+if (userAccepts(payment.details())) wallet.submit(servers, payment)</code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+          </div>
+        </li>
+        <li>
+          <h3>Your app’s part</h3>
+          <div class="rows__body">
+            <ul class="ticks">
+              <li><strong>Keep long calls off the main thread.</strong> Run <code>sync</code> and vault setup on <code>Dispatchers.Default</code>.</li>
+              <li><strong>Save</strong> with <code>wallet.save()</code> after every sync, even one that failed or was canceled, and about every 15 seconds during a long one. Android can stop an app without warning.</li>
+              <li><strong>Sync in the background</strong> with WorkManager, opening the wallet locked, so the recovery phrase can stay behind the user’s fingerprint.</li>
+              <li><strong>Ship at least two servers</strong>, run by different people, so each checks the others. The <a href="status.html">status page</a> lists the public ones.</li>
+            </ul>
+          </div>
+        </li>
+        <li>
+          <h3>Learn more</h3>
+          <div class="rows__body">
+            <p>The <a href="https://github.com/Letdown2491/electuary/blob/main/kotlin/README.md">Kotlin guide</a> covers every call, background syncs and their costs. <a href="https://github.com/Letdown2491/garner-wallet">Garner Wallet</a> is a complete app to learn from.</p>
+          </div>
+        </li>
+      </ol>
+    </div>
+
+    <div class="stack" data-stack="web">
+      <p class="stack__intro">The same wallet code compiled to WebAssembly, with TypeScript types and its own networking. It runs in Chrome, Firefox and Safari’s engine, in pages, workers and extensions, and in Node.js.</p>
+      <ol class="rows how">
+        <li>
+          <h3>Add it</h3>
+          <div class="rows__body">
+            <p>Install it from npm:</p>
+            <div class="cmd">
+              <pre><code>npm install electuary</code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+            <p>Then load it once, before anything else. Bundlers such as Vite and webpack find the WebAssembly file on their own. Without one, as in most extensions, copy <code>electuary.js</code>, <code>electuary_bg.wasm</code> and the <code>snippets</code> folder from <code>node_modules/electuary/pkg</code>. In Node.js, pass the file’s bytes: <code>init({ module_or_path: bytes })</code>.</p>
+            <div class="cmd">
+              <pre><code>import init, { Wallet, HttpServer, newPhrase, newWalletBirthday, feeRates } from "electuary";
+
+await init();</code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+          </div>
+        </li>
+        <li>
+          <h3>Use it</h3>
+          <div class="rows__body">
+            <p>Make a wallet, catch up with the chain, get paid and pay. Nothing is sent until <code>submit</code>.</p>
+            <div class="cmd">
+              <pre><code>const phrase = newPhrase();  // show it to the user, then wipe it
+const wallet = Wallet.create(phrase, "mainnet", newWalletBirthday("mainnet"));
+phrase.fill(0);
+
+const servers = [new HttpServer("https://node1.electuary.xyz"), new HttpServer("https://electuary.ruxit.tech")];
+const report = await wallet.sync(servers);
+
+const address = wallet.receiveAddress();
+const balance = wallet.balance().spendable;  // in grains: 1 XSL is 100,000,000
+
+const payment = wallet.preparePayment(recipient, { kind: "exact", grains: 150_000_000 }, (await feeRates(servers)).normal);
+if (await userAccepts(payment.details())) await wallet.submit(servers, payment);</code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+          </div>
+        </li>
+        <li>
+          <h3>Your app’s part</h3>
+          <div class="rows__body">
+            <ul class="ticks">
+              <li><strong>Keep the wallet off the page’s main thread.</strong> Making keys is slow in WebAssembly: a new wallet’s first sync takes about 8 seconds. Use a <code>Worker</code> in a web app, and the background service worker in an extension.</li>
+              <li><strong>Save</strong> with <code>wallet.save()</code> after every sync, even one that failed or was stopped, and about every 15 seconds during a long one. Browsers stop background scripts without asking.</li>
+              <li><strong>In an extension</strong>, add <code>'wasm-unsafe-eval'</code> to the extension pages’ <code>script-src</code>. Servers allow requests from any origin, so no host permissions are needed.</li>
+              <li><strong>Ship at least two servers</strong>, run by different people, so each checks the others. The <a href="status.html">status page</a> lists the public ones.</li>
+            </ul>
+          </div>
+        </li>
+        <li>
+          <h3>Learn more</h3>
+          <div class="rows__body">
+            <p>The <a href="https://github.com/Letdown2491/electuary/blob/main/js/README.md">JavaScript guide</a> covers every call, errors and extensions, and comes with an <a href="https://github.com/Letdown2491/electuary/tree/main/js/example-extension">example extension</a>. The <a href="https://github.com/Letdown2491/garner-extension">Garner Wallet browser extension</a> is a complete one to learn from.</p>
+          </div>
+        </li>
+      </ol>
+    </div>
+
+    <p class="pick__other"><strong>Another language?</strong> Possible, but a big job: you’d reimplement the filters, header checks, Scruple’s transaction format and its SQIsign signatures. The <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">protocol</a> and <a href="https://github.com/Letdown2491/electuary/blob/main/docs/filters-v1.md">filter</a> specs come with test vectors to check each part.</p>
+  </section>
+
+  <section class="band" aria-labelledby="lib-head">
     <div class="container">
-      <h2 id="ideas-head">What you can build</h2>
-      <div class="guide guide--four">
-        <div><h3>Wallets</h3><p>Phone, desktop or browser wallets that keep users’ addresses private. The client library does the hard parts.</p></div>
-        <div><h3>Checkouts and payment pages</h3><p>A shop’s backend runs the library with its own wallet and sees each payment arrive, before it confirms.</p></div>
-        <div><h3>Alerts and bots</h3><p>The live stream announces every new block, and every server reports minimum, normal and priority fees. The status page’s <a href="https://github.com/Letdown2491/electuary/blob/main/site/blocks.js">latest blocks</a> are a short example.</p></div>
-        <div><h3>Monitors and dashboards</h3><p>Every server answers a small public status request. The <a href="status.html">network status page</a> is built on it, and <a href="https://github.com/Letdown2491/electuary/blob/main/site/status.js">its code</a> is a starting point.</p></div>
+      <h2 id="lib-head">What the library handles</h2>
+      <p class="section-intro">On every platform, the hard parts are done for you.</p>
+      <div class="guide">
+        <div><h3>Headers</h3><p>It checks block headers against checkpoints shipped with each release, so your app never runs RandomX.</p></div>
+        <div><h3>Finding payments</h3><p>It matches filters on the device and downloads matching blocks alongside decoys.</p></div>
+        <div><h3>Checking servers</h3><p>It compares servers’ answers, and if they differ, checks the block itself.</p></div>
+        <div><h3>Sending</h3><p>It builds and signs payments on the device, and raises the fee on one that’s stuck.</p></div>
+        <div><h3>Live updates</h3><p>It spots your users’ unconfirmed payments in the live stream and flags attempted double spends.</p></div>
+        <div><h3>Restores and vaults</h3><p>It restores from a 24-word phrase, starting at a birthday block, and makes, joins, watches and cosigns multisig vaults alongside Scruple’s own wallets.</p></div>
       </div>
     </div>
   </section>
 
-  <section class="container section" aria-labelledby="lib-head">
-    <h2 id="lib-head">What the client library handles</h2>
-    <div class="guide">
-      <div><h3>Headers</h3><p>It checks block headers against checkpoints shipped with each release, so your app never runs RandomX.</p></div>
-      <div><h3>Finding payments</h3><p>It matches filters on the device and downloads matching blocks alongside decoys.</p></div>
-      <div><h3>Checking servers</h3><p>It compares servers’ answers, and if they differ, checks the block itself.</p></div>
-      <div><h3>Sending</h3><p>It builds and signs payments on the device, and raises the fee on one that’s stuck.</p></div>
-      <div><h3>Live updates</h3><p>It spots your users’ unconfirmed payments in the live stream and flags attempted double spends.</p></div>
-      <div><h3>Restores and vaults</h3><p>It restores from a 24-word phrase, starting at a birthday block, and makes, joins, watches and cosigns multisig vaults alongside Scruple’s own wallets.</p></div>
+  <section class="container section" aria-labelledby="ideas-head">
+    <h2 id="ideas-head">What you can build</h2>
+    <p class="section-intro">Some of it already exists: see the <a href="showcase.html">showcase</a>.</p>
+    <div class="guide guide--four">
+      <div><h3>Wallets</h3><p>Phone, desktop or browser wallets that keep users’ addresses private.</p></div>
+      <div><h3>Checkouts and payment pages</h3><p>A shop’s backend runs the library with its own wallet and sees each payment arrive, before it confirms.</p></div>
+      <div><h3>Alerts and bots</h3><p>The live stream announces every new block, and every server reports minimum, normal and priority fees. The status page’s <a href="https://github.com/Letdown2491/electuary/blob/main/site/blocks.js">latest blocks</a> are a short example.</p></div>
+      <div><h3>Monitors and dashboards</h3><p>Every server answers a small public status request. The <a href="status.html">network status page</a> is built on it, and <a href="https://github.com/Letdown2491/electuary/blob/main/site/status.js">its code</a> is a starting point.</p></div>
     </div>
-  </section>
-
-  <section class="band" aria-labelledby="app-head">
-    <div class="container">
-      <h2 id="app-head">What your app handles</h2>
-      <ul class="rows">
-        <li><h3>Requests</h3><p>Implement <code>Server</code>, above, with the HTTP client you already use.</p></li>
-        <li><h3>The live stream</h3><p>Keep a WebSocket open to <code>wss://&lt;server&gt;/v1/stream</code> and pass its mempool batches to the library.</p></li>
-        <li><h3>Storage</h3><p>Save the wallet state the library hands back, and keep the recovery phrase encrypted.</p></li>
-        <li><h3>Servers</h3><p>Ship at least two, run by different people. The <a href="status.html">network status page</a> lists the public ones.</p></li>
-        <li><h3>Privacy</h3><p>Follow the protocol’s <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md#9-privacy-rules-for-wallets">privacy rules for wallets</a>, on decoys, request timing and submitting payments. They’re what stop servers from learning your users’ addresses.</p></li>
-      </ul>
-    </div>
-  </section>
-
-  <section class="container section" aria-labelledby="route-head">
-    <h2 id="route-head">Choose your route</h2>
-    <ul class="rows">
-      <li>
-        <h3>A Rust app</h3>
-        <div class="rows__body">
-          <p>The simplest route. Add the library from crates.io, and read its <a href="https://docs.rs/electuary-client">API documentation</a> on docs.rs:</p>
-          <div class="cmd">
-            <pre><code>cargo add electuary-client</code></pre>
-            <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
-          </div>
-        </div>
-      </li>
-      <li>
-        <h3>An Android app</h3>
-        <div class="rows__body">
-          <p>The Kotlin library does all that the Rust one does, and comes with its own networking. It needs Android 8.0 or newer on a 64-bit ARM phone. Catching up after a day away takes about a second. Download it from a <a href="https://github.com/Letdown2491/electuary/releases">release</a>, then follow the <a href="https://github.com/Letdown2491/electuary/blob/main/kotlin/README.md">Kotlin guide</a>. <a href="https://github.com/Letdown2491/garner-wallet">Garner Wallet</a> is a complete app to learn from:</p>
-          <div class="cmd">
-            <pre><code>val servers = listOf(HttpServer("https://node1.electuary.xyz"))
-wallet.sync(servers, null)
-val balance = wallet.balance(Account.Main).spendable</code></pre>
-            <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
-          </div>
-        </div>
-      </li>
-      <li>
-        <h3>A browser app or extension</h3>
-        <div class="rows__body">
-          <p>The JavaScript library is the same wallet code compiled to WebAssembly, with TypeScript types and its own networking. It runs in Chrome, Firefox and Safari’s engine, in pages, workers and extensions, and in Node.js. A new wallet’s first sync takes about 8 seconds. Install it from npm, then follow the <a href="https://github.com/Letdown2491/electuary/blob/main/js/README.md">JavaScript guide</a>, which comes with an <a href="https://github.com/Letdown2491/electuary/tree/main/js/example-extension">example extension</a>. The <a href="https://github.com/Letdown2491/garner-extension">Garner Wallet browser extension</a> is a complete one to learn from:</p>
-          <div class="cmd">
-            <pre><code>npm install electuary</code></pre>
-            <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
-          </div>
-          <div class="cmd">
-            <pre><code>const servers = [new HttpServer("https://node1.electuary.xyz")];
-await wallet.sync(servers);
-const { spendable } = wallet.balance();</code></pre>
-            <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
-          </div>
-        </div>
-      </li>
-      <li><h3>Another language</h3><p>Possible, but a big job: you’d reimplement the filters, header checks, Scruple’s transaction format and its SQIsign signatures. The <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">protocol</a> and <a href="https://github.com/Letdown2491/electuary/blob/main/docs/filters-v1.md">filter</a> specs come with test vectors to check each part.</p></li>
-    </ul>
   </section>
 
   <section class="band" aria-labelledby="stands-head">
@@ -187,18 +331,21 @@ const { spendable } = wallet.balance();</code></pre>
 
 <footer class="footer">
   <div class="container">
-    <p class="footer__statement">Free to build on, under the MIT licence.</p>
+    <p class="footer__statement">Free to build on, under the MIT license.</p>
     <nav class="footer__links" aria-label="Project">
       <a href="https://github.com/Letdown2491/electuary">Source code</a>
       <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
       <a href="status.html">Network status</a>
+      <a href="showcase.html">Showcase</a>
       <a href="build.html">Build on it</a>
+      <a href="./#how">How it works</a>
+      <a href="./#faq">Questions</a>
       <a href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">Server guide</a>
       <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol</a>
       <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
       <a href="https://scruple.money/">Scruple</a>
     </nav>
-    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks, nothing is loaded from other sites.</p>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
   </div>
 </footer>
 <script src="site.js" defer></script>

@@ -13,6 +13,20 @@
     document.addEventListener('click', (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
   }
 
+  // Build page: #rust, #android or #web in the address opens that platform's guide, and picking
+  // one puts it there, so a guide can be linked to.
+  const platforms = document.querySelector('[data-pick]');
+  if (platforms) {
+    const inputs = [...platforms.querySelectorAll('input')];
+    const open = () => {
+      const chosen = inputs.find((i) => '#' + i.value === location.hash);
+      if (chosen) chosen.checked = true;
+    };
+    open();
+    window.addEventListener('hashchange', open);
+    platforms.addEventListener('change', (e) => history.replaceState(null, '', '#' + e.target.value));
+  }
+
   // Copy buttons copy the command beside them, and say so to screen readers.
   const live = document.createElement('p');
   live.className = 'visually-hidden';

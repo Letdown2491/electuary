@@ -109,7 +109,7 @@
     return hours < 48 ? `${hours} hr ago` : `${Math.floor(hours / 24)} days ago`;
   }
 
-  // The chip's colour follows data-state.
+  // The chip's color follows data-state.
   function setState(text) {
     state.textContent = text;
     state.dataset.state = text.toLowerCase();

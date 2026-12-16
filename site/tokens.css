@@ -9,7 +9,7 @@
   --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);
   --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
   --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
-  /* Wayfind's material in Scruple's colours, dark: the ink of scruple.money as the page, its paper as the type, rust for what gives you away, gold for figures. */
+  /* Wayfind's material in Scruple's colors, dark: the ink of scruple.money as the page, its paper as the type, rust for what gives you away, gold for figures. */
   --color-paper: #13110c; --color-paper-2: #1b1811; --color-paper-3: #241f16;
   --color-ink: #efe9da; --color-ink-2: #cdc4ae; --color-muted: #9c937e;
   --color-rule: #463f30; --color-rule-strong: #efe9da;

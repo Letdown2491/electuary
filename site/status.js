@@ -130,7 +130,7 @@
       }));
   }
 
-  // Two overlapping sheets, drawn in the text colour.
+  // Two overlapping sheets, drawn in the text color.
   function copyIcon() {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
