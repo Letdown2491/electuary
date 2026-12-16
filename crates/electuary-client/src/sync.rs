@@ -447,7 +447,7 @@ fn prune(state: &mut WalletState, keep: u64) {
     let keep = keep.max(2 * REORG_WINDOW);
     let held = state.block_hashes.len() as u64;
     // A margin, so that it isn't done for every new block.
-    if held <= keep + keep / 5 {
+    if held <= keep.saturating_add(keep / 5) {
         return;
     }
     let drop = (held - keep) as usize;
@@ -852,7 +852,7 @@ async fn download_blocks<S: Server>(
     let total = picked.len();
     progress(Progress::Blocks { done: 0, total }, Some(state));
     // Built once: keys are only derived between downloads, and a vault can have 20,000 addresses.
-    let ours = state.all_owned();
+    let ours = state.followed();
     // Collected before any is polled: a closure kept in the stream would stop the sync from being
     // `Send`, and apps with threads need it to be.
     let requests: Vec<_> = picked
@@ -1114,6 +1114,14 @@ pub async fn sync<S: Server>(
         };
         scanned.extend(crate::vault::vault_addresses(&wv.vault, count));
     }
+    // Watched addresses that a finished sync looked for everywhere.
+    scanned.extend(
+        state
+            .watching
+            .iter()
+            .filter(|w| w.searched)
+            .map(|w| w.addr_hash),
+    );
     // Where this sync's requests for headers and filters began, as servers see it.
     let from = (from / PAGE_SIZE * PAGE_SIZE)
         .min(searched.height)
@@ -1178,6 +1186,9 @@ pub async fn sync<S: Server>(
     }
     for wv in &mut state.vaults {
         wv.scanned = true;
+    }
+    for w in &mut state.watching {
+        w.searched = true;
     }
     // Blocks that still have to be searched for addresses the wallet couldn't derive must stay.
     if !report.needs_seed {

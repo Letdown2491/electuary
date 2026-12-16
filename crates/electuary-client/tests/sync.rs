@@ -1487,3 +1487,50 @@ fn the_live_stream_updates_the_wallet() {
         Live::SyncIn(_)
     ));
 }
+
+#[test]
+fn watched_addresses_are_found_without_keys_and_count_towards_no_balance() {
+    let donations: Hash32 = [0x77; 32];
+    let later: Hash32 = [0x78; 32];
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, donations, vec![]);
+    push_block(&mut chain, STRANGER, vec![]);
+    push_block(&mut chain, later, vec![]);
+    push_block(&mut chain, donations, vec![]);
+    let server = Mock::new("honest", chain.clone());
+    let follow = |state: &mut WalletState| {
+        let mut rng = ChaCha20Rng::from_seed([6u8; 32]);
+        let opts = SyncOptions {
+            keep_blocks: u64::MAX,
+            ..opts()
+        };
+        let servers = std::slice::from_ref(&server);
+        pollster::block_on(sync(state, None, servers, &opts, &mut rng, |_, _| {})).unwrap()
+    };
+
+    // No seed and no keys: only the watched address is looked for.
+    let mut state = WalletState::new(NET);
+    assert!(state.watch(donations));
+    assert!(!state.watch(donations));
+    assert_eq!(follow(&mut state).new_txs, 2);
+    assert!(state.watching.iter().all(|w| w.searched));
+    assert_eq!(state.balance().unwrap().spendable, 0);
+    assert!(state.history().is_empty());
+
+    // An address watched later is found in the blocks the wallet already holds.
+    assert!(state.watch(later));
+    assert_eq!(follow(&mut state).new_txs, 1);
+
+    // New blocks are searched for both, and the list survives saving.
+    push_block(&mut chain, later, vec![]);
+    *server.blocks.borrow_mut() = chain;
+    let mut state: WalletState =
+        serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+    assert_eq!(follow(&mut state).new_txs, 1);
+    assert_eq!(state.txs.len(), 4);
+
+    // Unwatching forgets what concerned only that address.
+    state.unwatch(&later);
+    assert_eq!(state.txs.len(), 2);
+    assert_eq!(state.watching.len(), 1);
+}

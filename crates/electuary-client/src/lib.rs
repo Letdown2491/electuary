@@ -26,7 +26,7 @@ pub use bump::{build_bump, FeeBump};
 pub use checkpoints::{release_checkpoints, Checkpoint};
 pub use send::{build_payment, Amount, Payment};
 pub use server::Server;
-pub use state::{Account, Balance, HistoryEntry, WalletState};
+pub use state::{Account, Balance, HistoryEntry, WalletState, WatchedAddress};
 pub use sync::{
     alert_concerns, check_server, derive_keys, match_batch, sync, BatchMatch, Progress,
     ServerCheck, SyncOptions, SyncReport, KEEP_BLOCKS,

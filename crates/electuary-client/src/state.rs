@@ -117,6 +117,18 @@ mod packed {
     }
 }
 
+/// An address followed without its keys, such as a public donation address. A sync finds the
+/// transactions that pay or spend from it, as it does for the wallet's own addresses, but they
+/// count towards no balance: it's for apps that tally an address, not wallets that spend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchedAddress {
+    /// The address's hash.
+    #[serde(with = "hex_bytes")]
+    pub addr_hash: Hash32,
+    /// Whether a sync has finished looking for it in every block the wallet holds.
+    pub searched: bool,
+}
+
 /// A derived key's public half.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KeyEntry {
@@ -218,6 +230,9 @@ pub struct WalletState {
     /// Invites this wallet replied to, waiting for the finished vault.
     #[serde(default)]
     pub joins: Vec<crate::pairing::Join>,
+    /// Addresses followed without their keys: see [`WalletState::watch`].
+    #[serde(default)]
+    pub watching: Vec<WatchedAddress>,
 }
 
 /// Whose coins: the wallet's own keys, or one of its vaults (by position in
@@ -248,7 +263,42 @@ impl WalletState {
             vaults: Vec::new(),
             setups: Vec::new(),
             joins: Vec::new(),
+            watching: Vec::new(),
         }
+    }
+
+    /// Follow an address without its keys. The next sync looks for it in every block the wallet
+    /// holds, so a wallet that does this should keep them all (a large
+    /// [`crate::SyncOptions::keep_blocks`]). Returns false if it was already followed.
+    pub fn watch(&mut self, addr_hash: Hash32) -> bool {
+        if self.watching.iter().any(|w| w.addr_hash == addr_hash) {
+            return false;
+        }
+        self.watching.push(WatchedAddress {
+            addr_hash,
+            searched: false,
+        });
+        true
+    }
+
+    /// Stop following an address, and forget the transactions that concerned only it.
+    pub fn unwatch(&mut self, addr_hash: &Hash32) {
+        self.watching.retain(|w| w.addr_hash != *addr_hash);
+        let still = self.followed();
+        self.txs.retain(|t| {
+            Transaction::from_bytes(&t.raw).is_ok_and(|tx| {
+                tx.outputs.iter().any(|o| still.contains(&o.addr_hash))
+                    || tx.auth.iter().any(|a| still.contains(&a.addr_hash()))
+            })
+        });
+    }
+
+    /// Every address a sync keeps transactions for: the ones the wallet owns and the ones it
+    /// watches.
+    pub(crate) fn followed(&self) -> HashSet<Hash32> {
+        let mut out = self.all_owned();
+        out.extend(self.watching.iter().map(|w| w.addr_hash));
+        out
     }
 
     /// Forget the chain and every confirmed payment, so that the next sync checks every block
@@ -265,6 +315,9 @@ impl WalletState {
         self.unconfirmed.clear();
         for wv in &mut self.vaults {
             (wv.scanned, wv.searched) = (false, 0);
+        }
+        for w in &mut self.watching {
+            w.searched = false;
         }
     }
 
@@ -311,14 +364,15 @@ impl WalletState {
         std::iter::once(Account::Wallet).chain((0..self.vaults.len()).map(Account::Vault))
     }
 
-    /// Addresses a sync must look for: the wallet's derived keys, and each vault's addresses up
-    /// to its gap limit.
+    /// Addresses a sync must look for: the wallet's derived keys, each vault's addresses up
+    /// to its gap limit, and the addresses it watches.
     pub fn watched(&self) -> HashSet<Hash32> {
         let mut out: HashSet<Hash32> = self.keys.iter().map(KeyEntry::addr_hash).collect();
         for v in 0..self.vaults.len() {
             let count = self.required_count(Account::Vault(v));
             out.extend(vault_addresses(&self.vaults[v].vault, count));
         }
+        out.extend(self.watching.iter().map(|w| w.addr_hash));
         out
     }
 
