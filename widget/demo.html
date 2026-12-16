@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scruple-donate demo</title>
+<script src="scruple-donate.js"></script>
+<style>
+  body { margin: 0; padding: 40px; background: #eceae4; font: 15px/1.5 system-ui, sans-serif; color: #1a1a17; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 32px; align-items: start; }
+  h2 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #5d5a52; margin: 0 0 12px; }
+  .wide { grid-column: 1 / -1; }
+  .tall { min-height: 470px; }
+</style>
+</head>
+<body>
+<!-- Every layout and state. Totals come from the server named in ?server=, else none, and
+     ?address= shows another address in the examples with a goal. -->
+<main>
+  <section><h2>Card, light</h2>
+    <scruple-donate theme="light" show-address address="xsl1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0saglnse" label="Help keep the lights on" goal="1000" amounts="5,10,25"></scruple-donate></section>
+  <section><h2>Card, dark</h2>
+    <scruple-donate theme="dark" address="xsl1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0saglnse" label="Help keep the lights on" goal="1000" amounts="5,10,25"></scruple-donate></section>
+  <section><h2>Card, grains, no tally</h2>
+    <scruple-donate theme="light" server="none" unit="grains" address="xsl1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0saglnse" label="Tip the author" amounts="5000,10000"></scruple-donate></section>
+  <section class="wide"><h2>Compact</h2>
+    <scruple-donate theme="light" layout="compact" address="xsl1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0saglnse" label="Help keep the lights on" goal="1000"></scruple-donate></section>
+  <section class="tall"><h2>Button</h2>
+    <scruple-donate theme="light" layout="button" address="xsl1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0saglnse" amounts="5,10"></scruple-donate></section>
+  <section><h2>A typo in the address</h2>
+    <scruple-donate address="xsl1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0saglnsf"></scruple-donate></section>
+  <section><h2>Restyled with CSS variables</h2>
+    <scruple-donate theme="light" style="--donate-accent:#b5401c; --donate-radius:0; --donate-font:Georgia, serif" address="txsl1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0sk8md0v" label="Testnet tip jar" amounts="1,2"></scruple-donate></section>
+</main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const server = params.get("server");
+  const address = params.get("address");
+  for (const el of document.querySelectorAll("scruple-donate:not([server])")) el.setAttribute("server", server || "none");
+  if (address) for (const el of document.querySelectorAll("scruple-donate[goal]")) el.setAttribute("address", address);
+</script>
+</body>
+</html>
