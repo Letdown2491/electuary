@@ -47,7 +47,7 @@ Every call is documented in the code, vaults and fee increases included. [`Devne
 
 **Keep long calls off the main thread.** `sync`, `createVault` and `joinVault` do heavy computing as well as waiting. Run them on `Dispatchers.Default`, even though `sync` is a suspend function.
 
-**Save after every change, and after every sync, even one that failed or was cancelled.** `save()` returns everything the wallet knows except its recovery phrase. A cancelled sync keeps its work, so the next one carries on from there:
+**Save after every change, and after every sync, even one that failed or was canceled.** `save()` returns everything the wallet knows except its recovery phrase. A canceled sync keeps its work, so the next one carries on from there:
 
 ```kotlin
 try {
@@ -65,9 +65,9 @@ Android can kill an app without warning, so save about every 15 seconds during a
 
 **Wipe phrases.** They're byte arrays rather than strings so that you can: call `phrase.fill(0)` as soon as you're done. The library clears its own memory as it frees it. `lock()` the wallet to drop its keys when the app locks.
 
-**Cancel the sync before paying.** Only one call can change the wallet at a time, and the others throw `WalletException.Busy`. Cancelling loses nothing.
+**Cancel the sync before paying.** Only one call can change the wallet at a time, and the others throw `WalletException.Busy`. Canceling loses nothing.
 
-**Treat `Unsure` as "maybe sent".** If the connection drops while sending, nobody knows whether the payment got out. The wallet keeps it as pending. Sync to find out, or call `resubmit`, which can't pay twice. Never make a new payment in its place. Only `Refused` means it wasn't sent. An app that's cancelled or killed while sending should also treat the payment as "maybe sent", so save as soon as the app can.
+**Treat `Unsure` as "maybe sent".** If the connection drops while sending, nobody knows whether the payment got out. The wallet keeps it as pending. Sync to find out, or call `resubmit`, which can't pay twice. Never make a new payment in its place. Only `Refused` means it wasn't sent. An app that's canceled or killed while sending should also treat the payment as "maybe sent", so save as soon as the app can.
 
 **Use two servers or more, run by different people.** The wallet compares them, and that's how it catches one that lies. After each sync, `report.agreed` lists the servers that agreed, so you can ask for another when there's only one. `checkServer` checks a server before the user adds it.
 
@@ -107,7 +107,7 @@ WorkManager.getInstance(context)
 ```
 
 - **How often:** every few hours is plenty for noticing payments. Each sync shows servers the phone's IP address, so syncing more often also tells them more about when the phone is on and where it connects from.
-- **When Android stops the work,** the coroutine is cancelled, the `finally` saves, and the next sync carries on.
+- **When Android stops the work,** the coroutine is canceled, the `finally` saves, and the next sync carries on.
 - **When `report.needsUnlock` is true,** the wallet has used up its spare addresses, which takes about 20 payments without an unlock. It still finds payments to the ones it knows, including the one `receiveAddress` gives out. Sync once more after the user next unlocks it.
 - **Always sync when the app opens.** Phones often delay background work, sometimes by days.
 
@@ -136,7 +136,7 @@ To show payments within seconds, open a WebSocket to `wss://<server>/v1/stream` 
 - Throw `ServerException.Refused` for a 4xx status other than 429, and `ServerException.Failed` for everything else. A payment is only reported as not sent if every server refused it, so don't throw `Refused` for a lost connection.
 - When a server answers 429 or 503 with a `Retry-After` header, pause every request to that server for that long, then try again.
 - Try again if a connection drops while reading, but never repeat a `post` yourself.
-- Give up on an answer that takes minutes, however steadily it trickles in, and stop at once when the call is cancelled. The user may be waiting to pay.
+- Give up on an answer that takes minutes, however steadily it trickles in, and stop at once when the call is canceled. The user may be waiting to pay.
 - Don't follow redirects, and don't send anything that identifies the phone or the user. Many HTTP clients name the phone's model in the `User-Agent` header.
 
 ## Build it

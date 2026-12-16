@@ -4,4 +4,4 @@ The message formats of the [Electuary protocol, version 1](https://github.com/Le
 
 Most apps want [`electuary-client`](https://crates.io/crates/electuary-client), which builds on this crate.
 
-Electuary is independent of the Scruple developers. It hasn't been audited yet, so keep amounts small. See the [project page](https://github.com/Letdown2491/electuary) and [electuary.xyz](https://electuary.xyz). MIT licence.
+Electuary is independent of the Scruple developers. It hasn't been audited yet, so keep amounts small. See the [project page](https://github.com/Letdown2491/electuary) and [electuary.xyz](https://electuary.xyz). MIT license.

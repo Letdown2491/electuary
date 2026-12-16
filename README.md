@@ -25,6 +25,8 @@ Electrum-style servers keep an index of every address and answer questions about
 | `crates/electuary-server` | The `electuary` server, which runs alongside a Scruple node. |
 | `crates/electuary-wallet` | `electuary-wallet`, the reference command-line wallet, built on `electuary-client`. |
 | `crates/electuary-mobile`, `kotlin` | The [Kotlin library](kotlin/README.md) for Android wallets, which wraps `electuary-client`. |
+| `widget` | [`scruple-donate`](widget/README.md), a donation box any website can add with two lines of HTML. Its maker is on the [Showcase page](https://electuary.xyz/showcase.html#donate). |
+| `crates/electuary-tally` | [The tally service](crates/electuary-tally/README.md) that counts donations toward the widget's goals, built on `electuary-client`. |
 | `tools/scruple-compat` | Tests `electuary-xsl` against the `scruple` crate and generates the filter test vectors. |
 
 The first five crates are on [crates.io](https://crates.io/crates/electuary-client), with API documentation on [docs.rs](https://docs.rs/electuary-client). An app that wants to use Electuary servers needs only `electuary-client`; [Build on Electuary](https://electuary.xyz/build.html) covers what the library handles and what your app does.
@@ -109,7 +111,7 @@ The server listens on localhost only. To let other people's wallets use it, foll
 cargo test --workspace
 python3 tools/check_filter_vectors.py
 python3 tools/check_protocol_vectors.py
-cargo deny check   # known vulnerabilities and licences of dependencies; needs cargo-deny
+cargo deny check   # known vulnerabilities and licenses of dependencies; needs cargo-deny
 cargo test --release --manifest-path tools/scruple-compat/Cargo.toml   # needs cmake and a C++ compiler
 tools/devnet-e2e.sh   # runs a devnet node, a server and wallets end to end; also needs curl and jq
 promtool check config deploy/monitoring/prometheus.yml   # the alert rules; needs Prometheus's promtool
