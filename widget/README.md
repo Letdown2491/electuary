@@ -74,7 +74,7 @@ Copy `scruple-donate.js` to your site and load it from there. Each release is al
 `demo.html` shows every layout and state. Serve the folder with any static server and open `demo.html?server=<a tally server>` to see totals. The tests run in Node.js:
 
 ```sh
-node --test widget/test/
+node --test "widget/test/*.test.mjs"
 ```
 
 They check addresses, amounts and payment links against the SIP's test vectors, and QR codes against matrices checked module by module with a reference encoder. They also check that `site/widget/<version>/` holds this exact file, and that the maker on the Showcase page uses its integrity hash. To release a change, bump `VERSION` and the banner, copy the file to `site/widget/<version>/`, and update the hash in `site/showcase.js`. Never change a version that's already published, because sites pin its hash.
