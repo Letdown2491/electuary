@@ -9,7 +9,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-SCRUPLE_TAG=v0.0.6
+SCRUPLE_TAG=v0.1.0
 BIN="$ROOT/target/devnet-bin"
 DATA="$ROOT/target/phone-devnet"
 # Not the usual port, which the node in your own Scruple wallet may be using.

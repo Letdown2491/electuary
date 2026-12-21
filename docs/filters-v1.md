@@ -136,7 +136,7 @@ k = BLAKE3("scruple-mfilter-v1" || u64_le(batch_id))
 - **`gcs`**: filters over plain element lists, including the empty set, one element, a list with duplicates, and 1,000 elements.
 - **`mempool_keys`**: mempool filter keys for three batch ids.
 
-The blocks after genesis are built with the real `scruple` crate (v0.0.6): real HD keys, real SQIsign signatures and Scruple's own encodings, Merkle roots and block hashes. They don't form a valid chain, since they carry no proof of work and spend coinbase outputs before maturity, but filters depend on neither.
+The blocks after genesis are built with the real `scruple` crate (v0.1.0): real HD keys, real SQIsign signatures and Scruple's own encodings, Merkle roots and block hashes. They don't form a valid chain, since they carry no proof of work and spend coinbase outputs before maturity, but filters depend on neither.
 
 Two independent implementations produce and check the values:
 

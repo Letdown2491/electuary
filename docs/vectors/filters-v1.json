@@ -2804,6 +2804,6 @@
     "P": 19,
     "filter_type": 0
   },
-  "scruple_version": "v0.0.6",
+  "scruple_version": "v0.1.0",
   "spec": "docs/filters-v1.md"
 }

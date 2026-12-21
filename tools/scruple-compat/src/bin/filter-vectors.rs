@@ -26,7 +26,7 @@ use scruple::types::{Block, BlockHeader, OutPoint, Output, Transaction, TxAuth, 
 use serde_json::{json, Value};
 use sqisign_rs::{Level1, SigningKey};
 
-const SCRUPLE_TAG: &str = "v0.0.6";
+const SCRUPLE_TAG: &str = "v0.1.0";
 const BLOCK_SPACING_SECS: u64 = 300;
 
 struct Key {
