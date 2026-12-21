@@ -21,12 +21,18 @@ use serde_json::json;
 use tokio::sync::broadcast;
 
 use crate::chainfile::{ChainFile, SavedBlock};
-use crate::rpc::Rpc;
+use crate::rpc::{Rpc, RpcError};
+
+/// How long the follower waits between polls when the tip doesn't move.
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// The shortest time between polls, so a node whose tip moves constantly (during its initial
+/// sync, say) can't keep the follower polling flat out.
+const MIN_POLL_GAP: Duration = Duration::from_millis(250);
 
 /// Bytes of transactions a block can hold, for fee estimates.
 const BLOCK_BYTES: u64 = 1_000_000;
 /// Most new mempool transactions fetched per poll, so a flood never delays new blocks. The rest
-/// wait for the next poll, a second later.
+/// wait for the next poll, at most a second later.
 const MAX_FETCH_PER_POLL: usize = 500;
 
 /// What the server knows about one block.
@@ -481,10 +487,36 @@ async fn sync_alerts(rpc: &Rpc, index: &SharedIndex, stream: &Stream) -> Result<
     Ok(())
 }
 
-/// Follow the node forever, polling once a second.
+/// Whether the node is older than Scruple 0.1.0 and has no `wait_tip`.
+fn lacks_wait_tip(e: &RpcError) -> bool {
+    matches!(e, RpcError::Node(msg) if msg.contains("unknown RPC method"))
+}
+
+/// Wait until the node's tip moves away from `tip`, or `POLL_INTERVAL` passes. Returns false if
+/// the node has no `wait_tip`, after sleeping instead.
+async fn wait_for_new_tip(rpc: &Rpc, tip: Hash32) -> bool {
+    let params = json!({
+        "tip_hash": hex::encode(tip),
+        "timeout_ms": POLL_INTERVAL.as_millis() as u64,
+    });
+    match rpc.call("wait_tip", params).await {
+        Ok(_) => true,
+        Err(e) => {
+            // A busy or restarting node, or a tip it no longer knows: the next poll sorts it out.
+            tokio::time::sleep(POLL_INTERVAL).await;
+            !lacks_wait_tip(&e)
+        }
+    }
+}
+
+/// Follow the node forever. Between polls, the node holds a `wait_tip` call open until a new block
+/// arrives, so the server hears of it at once; the mempool is polled at least once a second.
+/// Nodes before Scruple 0.1.0 are polled once a second.
 pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: ChainFile) {
     let mut last_error = String::new();
+    let mut long_poll = true;
     loop {
+        let started = tokio::time::Instant::now();
         let result = async {
             let confirmed = sync_chain(&rpc, &index, &stream, &mut chain).await?;
             if !confirmed.is_empty() {
@@ -505,6 +537,7 @@ pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: Cha
             sync_alerts(&rpc, &index, &stream).await
         }
         .await;
+        let ok = result.is_ok();
         match result {
             Ok(()) => {
                 last_error.clear();
@@ -518,6 +551,37 @@ pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: Cha
                 }
             }
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        let tip = index.read().unwrap().entries.last().map(|e| e.hash);
+        match tip {
+            // After a failed poll, the tip may not be the node's, and waiting on it would return
+            // at once.
+            Some(tip) if ok && long_poll => {
+                if !wait_for_new_tip(&rpc, tip).await {
+                    eprintln!(
+                        "the node has no wait_tip (Scruple before 0.1.0), so polling once a second"
+                    );
+                    long_poll = false;
+                }
+            }
+            _ => tokio::time::sleep(POLL_INTERVAL).await,
+        }
+        tokio::time::sleep_until(started + MIN_POLL_GAP).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unknown_method_means_no_wait_tip() {
+        let old_node = RpcError::Node("wait_tip: unknown RPC method: wait_tip".into());
+        assert!(lacks_wait_tip(&old_node));
+        let unknown_tip =
+            RpcError::Node("wait_tip: unknown tip_hash: no such block header on this node".into());
+        assert!(!lacks_wait_tip(&unknown_tip));
+        assert!(!lacks_wait_tip(&RpcError::Unreachable(
+            "node RPC wait_tip: timed out".into()
+        )));
     }
 }
