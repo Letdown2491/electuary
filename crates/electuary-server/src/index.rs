@@ -28,6 +28,8 @@ const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// The shortest time between polls, so a node whose tip moves constantly (during its initial
 /// sync, say) can't keep the follower polling flat out.
 const MIN_POLL_GAP: Duration = Duration::from_millis(250);
+/// How long before asking a node that had no `wait_tip` again, in case it has been upgraded.
+const WAIT_TIP_RECHECK: Duration = Duration::from_secs(600);
 
 /// Bytes of transactions a block can hold, for fee estimates.
 const BLOCK_BYTES: u64 = 1_000_000;
@@ -511,10 +513,12 @@ async fn wait_for_new_tip(rpc: &Rpc, tip: Hash32) -> bool {
 
 /// Follow the node forever. Between polls, the node holds a `wait_tip` call open until a new block
 /// arrives, so the server hears of it at once; the mempool is polled at least once a second.
-/// Nodes before Scruple 0.1.0 are polled once a second.
+/// Nodes before Scruple 0.1.0 are polled once a second, and asked again every ten minutes in case
+/// they have been upgraded.
 pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: ChainFile) {
     let mut last_error = String::new();
-    let mut long_poll = true;
+    // When the node last turned out to have no `wait_tip`.
+    let mut no_wait_tip: Option<tokio::time::Instant> = None;
     loop {
         let started = tokio::time::Instant::now();
         let result = async {
@@ -555,12 +559,18 @@ pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: Cha
         match tip {
             // After a failed poll, the tip may not be the node's, and waiting on it would return
             // at once.
-            Some(tip) if ok && long_poll => {
-                if !wait_for_new_tip(&rpc, tip).await {
-                    eprintln!(
-                        "the node has no wait_tip (Scruple before 0.1.0), so polling once a second"
-                    );
-                    long_poll = false;
+            Some(tip) if ok && no_wait_tip.is_none_or(|t| t.elapsed() >= WAIT_TIP_RECHECK) => {
+                if wait_for_new_tip(&rpc, tip).await {
+                    if no_wait_tip.take().is_some() {
+                        eprintln!("the node has wait_tip now, so new blocks arrive at once");
+                    }
+                } else {
+                    if no_wait_tip.is_none() {
+                        eprintln!(
+                            "the node has no wait_tip (Scruple before 0.1.0), so polling once a second"
+                        );
+                    }
+                    no_wait_tip = Some(tokio::time::Instant::now());
                 }
             }
             _ => tokio::time::sleep(POLL_INTERVAL).await,
