@@ -13,7 +13,7 @@ services:
     # The release image matching this checkout; use :latest to follow new releases. To build
     # from source instead, replace this line with
     # `build: {context: .., dockerfile: deploy/Dockerfile}`.
-    image: ghcr.io/letdown2491/electuary:v0.5.0
+    image: ghcr.io/letdown2491/electuary:v0.5.1
     network_mode: host
     restart: unless-stopped
     environment:

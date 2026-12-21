@@ -73,6 +73,8 @@ Android can kill an app without warning, so save about every 15 seconds during a
 
 **Don't call an unconfirmed payment received.** Until a payment is in a block, the wallet has only a server's word for it. Say that it's on its way.
 
+**Check amounts as they're typed.** Nodes don't relay a payment smaller than `smallestPayment()` grains, and `preparePayment` refuses a smaller `SendAmount.Exact`. Say so while the user types, before asking for a fingerprint or anything else that unlocks the wallet.
+
 **Show the details, not the request.** Before anyone confirms, show what `details()` returns for a payment, and everything `reviewVaultPayment` returns for a vault payment, warnings included.
 
 ## Sync in the background

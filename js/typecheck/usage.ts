@@ -1,7 +1,7 @@
 // Compiled with tsc --noEmit, never run: it checks that the types allow what the guide shows, and
 // that the hand-written ones match what the library returns.
 import init, {
-  Wallet, HttpServer, newPhrase, checkAddress, feeRates, encryptPhrase, decryptPhrase,
+  Wallet, HttpServer, newPhrase, checkAddress, feeRates, encryptPhrase, decryptPhrase, smallestPayment,
   type Server, type SyncReport, type Progress, type WalletError, type HistoryEntry,
 } from "electuary";
 
@@ -30,7 +30,9 @@ export async function example(saved: Uint8Array | null, password: string): Promi
   console.log(spendable + incoming, history.length, address, vault, checkAddress(address, "mainnet").vault);
 
   const rates = await feeRates(servers);
-  const payment = wallet.preparePayment(address, { kind: "exact", grains: 100_000_000 }, rates.normal);
+  const grains = 100_000_000;
+  if (grains < smallestPayment()) return;
+  const payment = wallet.preparePayment(address, { kind: "exact", grains }, rates.normal);
   const details = payment.details();
   console.log(details.fee, details.amount);
   try {

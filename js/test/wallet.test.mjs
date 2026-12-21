@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  Wallet, newPhrase, newWalletBirthday, checkAddress, encryptPhrase, decryptPhrase,
+  Wallet, newPhrase, newWalletBirthday, checkAddress, smallestPayment, encryptPhrase, decryptPhrase,
   PHRASE_A, PHRASE_B, bytes, text, wasm,
 } from "./load.mjs";
 
@@ -42,6 +42,10 @@ test("new phrases open wallets", () => {
   assert.equal(w.receiveAddress({ kind: "main" }), address);
   assert.throws(() => checkAddress(address, "devnet"), { name: "WalletError" });
   w.free();
+});
+
+test("the smallest payment is nodes' dust floor", () => {
+  assert.equal(smallestPayment(), 5000);
 });
 
 test("phrases can be typed loosely", () => {

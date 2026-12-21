@@ -226,6 +226,13 @@ pub fn new_wallet_birthday(network: Network) -> u64 {
     checkpoints::new_wallet_birthday(network.into())
 }
 
+/// The smallest amount, in grains, that a payment can send: nodes don't relay smaller ones, and
+/// `prepare_payment` refuses them. Check it while the amount is typed, before anything is unlocked.
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
+pub fn smallest_payment() -> u64 {
+    params::DUST_FLOOR
+}
+
 /// An address that has been read and checked.
 #[derive(Debug, Clone, uniffi::Record)]
 #[cfg_attr(

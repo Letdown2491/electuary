@@ -121,6 +121,13 @@ pub fn new_wallet_birthday(
     Ok(number(m::new_wallet_birthday(network(network_name)?)))
 }
 
+/// The smallest amount, in grains, that a payment can send: nodes don't relay smaller ones, and
+/// `preparePayment` refuses them. Check it while the amount is typed, before anything is unlocked.
+#[wasm_bindgen(js_name = smallestPayment)]
+pub fn smallest_payment() -> f64 {
+    number(m::smallest_payment())
+}
+
 /// Check that `text` is an address on `network`, for example as someone types or scans it.
 /// Throws a `WalletError` if it isn't.
 #[wasm_bindgen(js_name = checkAddress, unchecked_return_type = "AddressInfo")]

@@ -88,6 +88,8 @@ Browsers stop background scripts and close tabs without asking, so save about ev
 
 **Don't call an unconfirmed payment received.** Until a payment is in a block, the wallet has only a server's word for it. Say that it's on its way.
 
+**Check amounts as they're typed.** Nodes don't relay a payment smaller than `smallestPayment()` grains, and `preparePayment` refuses a smaller exact amount. Say so while the user types, before asking for the password.
+
 **Show the details, not the request.** Before anyone confirms, show what `details()` returns for a payment, and everything `reviewVaultPayment` returns for a vault payment, warnings included.
 
 **Prefer an extension to a web page for real money.** An extension's code is fixed when it's installed and reviewed. A web page's code comes from its server every time it loads, so whoever runs that server can change it for any visitor at any moment.

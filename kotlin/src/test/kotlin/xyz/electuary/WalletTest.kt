@@ -47,6 +47,11 @@ class WalletTest {
     }
 
     @Test
+    fun theSmallestPaymentIsNodesDustFloor() {
+        assertEquals(5_000uL, smallestPayment())
+    }
+
+    @Test
     fun phrasesCanBeTypedLoosely() {
         val address = wallet(PHRASE_B).use { it.receiveAddress(Account.Main) }
         val typed = "  " + PHRASE_B.uppercase().replace(" ", "\n ") + " "
