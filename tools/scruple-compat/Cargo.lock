@@ -423,7 +423,7 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electuary-client"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "electuary-protocol",
  "electuary-xsl",
@@ -436,14 +436,14 @@ dependencies = [
 
 [[package]]
 name = "electuary-protocol"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "electuary-xsl",
 ]
 
 [[package]]
 name = "electuary-xsl"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "bip39",
  "blake3",
@@ -1016,7 +1016,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1256,8 +1256,8 @@ checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 
 [[package]]
 name = "scruple"
-version = "0.1.0"
-source = "git+https://github.com/scruple-money/scruple?tag=v0.1.0#10c44fbd9c0508be8382b29768a9abc59e3dbdec"
+version = "0.1.1"
+source = "git+https://github.com/scruple-money/scruple?tag=v0.1.1#5ca9e3ec646c5348f87ffaa0cc3ca38c642d43a0"
 dependencies = [
  "argon2",
  "bip39",

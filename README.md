@@ -76,7 +76,7 @@ electuary-wallet vault add <reply>          # add each reply; the last one finis
 electuary-wallet vault import <vault>       # each cosigner adds the finished vault
 ```
 
-The invite is short enough for a QR code, which Scruple's phone app can scan. Replies and the finished vault hold hundreds of keys, so they travel as text files, which Scruple's desktop wallet takes by copy and paste. Everyone should check that their wallet shows the same security code before paying into the vault. A vault made in Scruple's wallet can be joined the same way, or added from its `.scruple-vault.json` backup with `vault import`. `vault list`, `vault receive` and `vault history` work like their single-key versions, `balance` shows each vault on its own line, and `vault export` prints a vault's backup again.
+The invite is short enough for a QR code, which Scruple's phone app can scan. Replies and the finished vault hold hundreds of keys, so they travel as text files, which Scruple's desktop wallet takes by copy and paste. Everyone should check that their wallet shows the same security code before paying into the vault. A vault made in Scruple's wallet can be joined the same way, or added from its `.scruple-vault.json` backup with `vault import`. This works with Scruple 0.1.1 and with its next version, whose replies also sign the cosigner's name and kind of device. Electuary checks those, but still sends the older kind that every wallet can read, so Scruple's next desktop wallet will list you as "Cosigner (legacy)". `vault list`, `vault receive` and `vault history` work like their single-key versions, `balance` shows each vault on its own line, and `vault export` prints a vault's backup again.
 
 Spending from a vault:
 

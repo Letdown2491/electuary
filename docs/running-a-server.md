@@ -7,7 +7,7 @@ This guide sets up a server on a Linux machine with a domain name, using Caddy f
 ## What you need
 
 - **A machine.** 2 vCPUs, 2 GB of RAM and 20 to 40 GB of SSD is plenty today: the node needs about 256 MB to validate blocks, and the server and Caddy need far less. Linux on x86-64 or ARM64 both work. On a smaller machine, use the release binaries or the container image rather than compiling.
-- **A Scruple node,** fully synced and running on the same machine, without `--prune`: wallets download old blocks through the server, so the node must keep them.
+- **A Scruple node,** fully synced and running on the same machine, without `--prune`: wallets download old blocks through the server, so the node must keep them. Before you update the node past Scruple 0.1.1, update the server to Electuary 0.5.2 or newer: later nodes list unconfirmed payments in pages, and older servers read only the first.
 - **A domain or subdomain** pointing at the machine, such as `electuary.example.com`.
 - **Ports 80 and 443** open, for Caddy to get a certificate and serve wallets.
 
@@ -26,7 +26,7 @@ Then add `--rpc-token /var/lib/scruple/rpc-token` to the command that starts the
 Download the release for your machine from the [releases page](https://github.com/Letdown2491/electuary/releases), check it, and install it. On ARM64, use `aarch64-unknown-linux-gnu` instead:
 
 ```bash
-V=v0.5.1 A=x86_64-unknown-linux-gnu
+V=v0.5.2 A=x86_64-unknown-linux-gnu
 curl -fLO https://github.com/Letdown2491/electuary/releases/download/$V/electuary-$V-$A.tar.gz &&
 curl -fLO https://github.com/Letdown2491/electuary/releases/download/$V/SHA256SUMS &&
 sha256sum --ignore-missing -c SHA256SUMS &&
@@ -42,7 +42,7 @@ Create a user for the server, then install [`deploy/electuary.service`](../deplo
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin electuary
-sudo curl -L -o /etc/systemd/system/electuary.service https://raw.githubusercontent.com/Letdown2491/electuary/v0.5.1/deploy/electuary.service
+sudo curl -L -o /etc/systemd/system/electuary.service https://raw.githubusercontent.com/Letdown2491/electuary/v0.5.2/deploy/electuary.service
 ```
 
 If your node's token isn't at `/var/lib/scruple/rpc-token`, change the `LoadCredential=` line to point at it. systemd reads the token as root when the server starts and hands the server a private copy, so the `electuary` user never needs access to the node's files. Then start it:
@@ -94,7 +94,7 @@ If you prefer nginx, proxy to the same port, pass `Upgrade` and `Connection` hea
 
 ## Docker Compose instead
 
-[`deploy/compose.yml`](../deploy/compose.yml) runs the server and Caddy together, next to a node on the same machine, in place of steps 2 to 4. Give the node a token as in step 1, get the files with `git clone --branch v0.5.1 https://github.com/Letdown2491/electuary && cd electuary`, then put a `.env` file in `deploy/`, beside `compose.yml`, and keep it private (`chmod 600 deploy/.env`):
+[`deploy/compose.yml`](../deploy/compose.yml) runs the server and Caddy together, next to a node on the same machine, in place of steps 2 to 4. Give the node a token as in step 1, get the files with `git clone --branch v0.5.2 https://github.com/Letdown2491/electuary && cd electuary`, then put a `.env` file in `deploy/`, beside `compose.yml`, and keep it private (`chmod 600 deploy/.env`):
 
 ```bash
 ELECTUARY_DOMAIN=electuary.example.com
@@ -116,7 +116,7 @@ For a quick look, `electuary status` prints the server's health and counters:
 
 ```text
 $ electuary status --metrics-listen 127.0.0.1:9750
-electuary 0.5.1, mainnet: healthy
+electuary 0.5.2, mainnet: healthy
   tip:         block 2113, node last answered 1 s ago
   up:          2 h 14 min
   mempool:     3 transactions in 2 batches
