@@ -1534,3 +1534,58 @@ fn watched_addresses_are_found_without_keys_and_count_towards_no_balance() {
     assert_eq!(state.txs.len(), 2);
     assert_eq!(state.watching.len(), 1);
 }
+
+/// Pushes the public keys of `seed` up to index `upto`, as a host that keeps its seed to itself
+/// would.
+fn push_public_keys(state: &mut WalletState, seed: &MasterSeed, upto: u32) {
+    for i in state.keys.len() as u32..upto {
+        state.keys.push(electuary_client::state::KeyEntry {
+            index: i,
+            pubkey: seed.key_at(i).pubkey,
+        });
+    }
+}
+
+#[test]
+fn a_host_that_pushes_public_keys_finds_everything_and_prunes() {
+    let seed = MasterSeed::from_phrase(PHRASE).unwrap();
+    let mut chain = vec![NET.genesis_block()];
+    push_block(&mut chain, seed.key_at(0).address_hash(), vec![]);
+    // Just past the first 41 keys, so it's only found once the host pushes more.
+    push_block(&mut chain, seed.key_at(41).address_hash(), vec![]);
+    push_quiet(&mut chain, 300);
+    let servers = [Mock::new("one", chain.clone()), Mock::new("two", chain)];
+    // The smallest window prune allows, so this chain gets pruned.
+    let opts = SyncOptions {
+        keep_blocks: 0,
+        ..opts()
+    };
+    let mut seeded = WalletState::new(NET);
+    run_with(&mut seeded, &seed, &servers, &opts).unwrap();
+
+    // The host never gives the library a seed. It pushes the keys a sync asks for, and syncs
+    // again until no more are needed.
+    let mut state = WalletState::new(NET);
+    let mut rng = ChaCha20Rng::from_seed([5; 32]);
+    let mut passes = 0;
+    loop {
+        let wanted = state.required_key_count();
+        push_public_keys(&mut state, &seed, wanted);
+        let synced = sync(&mut state, None, &servers, &opts, &mut rng, |_, _| {});
+        let report = pollster::block_on(synced).unwrap();
+        passes += 1;
+        if !report.needs_seed {
+            break;
+        }
+        // Nothing is pruned while keys are missing: they may be needed to search old blocks.
+        assert_eq!(state.base(), 0);
+        assert!(passes < 10, "the key loop should settle");
+    }
+    // Finding 0 called for key 41, and finding 41 called for more.
+    assert_eq!(passes, 3);
+    assert_eq!(state.history().len(), 2);
+    assert_eq!(state.balance().unwrap(), seeded.balance().unwrap());
+    assert_eq!(state.keys.len(), seeded.keys.len());
+    assert!(state.base() > 0);
+    assert_eq!(state.base(), seeded.base());
+}
