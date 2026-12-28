@@ -5,6 +5,10 @@ import { readFileSync } from "node:fs";
 import { Wallet, HttpServer, newPhrase, feeRates } from "./load.mjs";
 
 const XSL = 100_000_000;
+/** Device 1 of the phrase "abandon ... art", from SIP-0003's test vectors. */
+const DEVICE_CODE = new TextEncoder().encode(
+  "xslsubAAQEAAADdpX_NsIenK_CIWQ_HLRGyCgtodNE-VFvfCY84YGHNXLWcRfBX9mbMQwZggJTZOcRZyI6kpfeihbg7KWuUha0QA87XVQ",
+);
 const url = process.env.ELECTUARY_DEVNET ?? "";
 
 async function rpc(method, params) {
@@ -49,7 +53,8 @@ test("wallets receive, pay and share a vault", { skip: !url && "ELECTUARY_DEVNET
 
   const phrase = newPhrase();
   let a = Wallet.create(phrase.slice(), "devnet");
-  const b = Wallet.create(newPhrase(), "devnet");
+  // The other wallet runs on a device code instead of a phrase.
+  const b = Wallet.create(DEVICE_CODE.slice(), "devnet");
   const bAddress = b.receiveAddress();
   await mine(a.receiveAddress(), 2);
   await mine(bAddress, 3);
@@ -176,9 +181,11 @@ test("wallets receive, pay and share a vault", { skip: !url && "ELECTUARY_DEVNET
     assert.deepEqual(w.openVaultPayments(done.vault.id), []);
   }
 
-  // Restored from its phrase, the wallet comes out the same.
-  const restored = Wallet.create(phrase, "devnet");
-  await restored.sync(servers);
-  assert.deepEqual(restored.balance(), a.balance());
-  assert.deepEqual(restored.history(), a.history());
+  // Restored from its phrase or its code, each wallet comes out the same.
+  for (const [wallet, secret] of [[a, phrase], [b, DEVICE_CODE]]) {
+    const restored = Wallet.create(secret, "devnet");
+    await restored.sync(servers);
+    assert.deepEqual(restored.balance(), wallet.balance());
+    assert.deepEqual(restored.history(), wallet.history());
+  }
 });

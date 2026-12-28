@@ -24,7 +24,7 @@ private const val PHRASE_B = "legal winner thank year wave sausage worth useful 
     "year wave sausage worth useful legal winner thank year wave sausage worth title"
 
 /** Device 1 of [PHRASE_A], from SIP-0003. */
-private const val CODE_A1 =
+internal const val CODE_A1 =
     "xslsubAAQEAAADdpX_NsIenK_CIWQ_HLRGyCgtodNE-VFvfCY84YGHNXLWcR" +
     "fBX9mbMQwZggJTZOcRZyI6kpfeihbg7KWuUha0QA87XVQ"
 

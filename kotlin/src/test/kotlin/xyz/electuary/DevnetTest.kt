@@ -55,7 +55,8 @@ class DevnetTest {
         assumeTrue("ELECTUARY_DEVNET isn't set", url.isNotEmpty())
         val phrase = newPhrase()
         var a = Wallet.create(phrase, Network.DEVNET, null)
-        val b = Wallet.create(newPhrase(), Network.DEVNET, null)
+        // The other wallet runs on a device code instead of a phrase.
+        val b = Wallet.create(CODE_A1.toByteArray(), Network.DEVNET, null)
         val bAddress = b.receiveAddress(Account.Main)
         mine(a.receiveAddress(Account.Main), 2)
         mine(bAddress, 3)
@@ -173,11 +174,13 @@ class DevnetTest {
             assertEquals(emptyList<VaultPayment>(), w.openVaultPayments(done.vault.id))
         }
 
-        // Restored from its phrase, the wallet comes out the same.
-        Wallet.create(phrase, Network.DEVNET, null).use { restored ->
-            restored.sync(servers, null)
-            assertEquals(a.balance(Account.Main), restored.balance(Account.Main))
-            assertEquals(a.history(Account.Main), restored.history(Account.Main))
+        // Restored from its phrase or its code, each wallet comes out the same.
+        for ((wallet, secret) in listOf(a to phrase, b to CODE_A1.toByteArray())) {
+            Wallet.create(secret, Network.DEVNET, null).use { restored ->
+                restored.sync(servers, null)
+                assertEquals(wallet.balance(Account.Main), restored.balance(Account.Main))
+                assertEquals(wallet.history(Account.Main), restored.history(Account.Main))
+            }
         }
         a.close()
         b.close()

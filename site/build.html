@@ -300,7 +300,7 @@ if (await userAccepts(payment.details())) await wallet.submit(servers, payment);
         <div><h3>Checking servers</h3><p>It compares servers’ answers, and if they differ, checks the block itself.</p></div>
         <div><h3>Sending</h3><p>It builds and signs payments on the device, and raises the fee on one that’s stuck.</p></div>
         <div><h3>Live updates</h3><p>It spots your users’ unconfirmed payments in the live stream and flags attempted double spends.</p></div>
-        <div><h3>Restores and vaults</h3><p>It restores from a 24-word phrase, starting at a birthday block, and makes, joins, watches and cosigns multisig vaults alongside Scruple’s own wallets.</p></div>
+        <div><h3>Restores and vaults</h3><p>It opens a wallet from a 24-word phrase, or from a device code (<a href="https://github.com/scruple-money/sips/blob/master/sip-0003.md">SIP-0003</a>) that gives a second device its own wallet. It also makes, joins, watches and cosigns multisig vaults alongside Scruple’s own wallets.</p></div>
       </div>
     </div>
   </section>
