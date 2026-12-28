@@ -23,6 +23,11 @@ private const val PHRASE_A = "abandon abandon abandon abandon abandon abandon ab
 private const val PHRASE_B = "legal winner thank year wave sausage worth useful legal winner thank " +
     "year wave sausage worth useful legal winner thank year wave sausage worth title"
 
+/** Device 1 of [PHRASE_A], from SIP-0003. */
+private const val CODE_A1 =
+    "xslsubAAQEAAADdpX_NsIenK_CIWQ_HLRGyCgtodNE-VFvfCY84YGHNXLWcR" +
+    "fBX9mbMQwZggJTZOcRZyI6kpfeihbg7KWuUha0QA87XVQ"
+
 private fun wallet(phrase: String) = Wallet.create(phrase.toByteArray(), Network.DEVNET, null)
 
 /** A server that answers every request the same way. */
@@ -56,6 +61,26 @@ class WalletTest {
         val address = wallet(PHRASE_B).use { it.receiveAddress(Account.Main) }
         val typed = "  " + PHRASE_B.uppercase().replace(" ", "\n ") + " "
         assertEquals(address, wallet(typed).use { it.receiveAddress(Account.Main) })
+    }
+
+    @Test
+    fun deviceCodesOpenTheirOwnWallet() {
+        assertEquals(1u, deviceCodeNumber(" $CODE_A1\n".toByteArray()))
+        val saved = wallet(CODE_A1).use {
+            assertFalse(it.receiveAddress(Account.Main) == wallet(PHRASE_A).receiveAddress(Account.Main))
+            it.save()
+        }
+        assertFalse(String(saved).contains("xslsub"))
+        Wallet.openLocked(saved).use {
+            assertThrows(WalletException.WrongPhrase::class.java) { it.unlock(PHRASE_A.toByteArray()) }
+            it.unlock(CODE_A1.toByteArray())
+            assertFalse(it.isLocked())
+        }
+        for (bad in listOf(PHRASE_A, CODE_A1.dropLast(1), CODE_A1.replace("AQEA", "AQIA"))) {
+            assertThrows(WalletException.BadPhrase::class.java) { deviceCodeNumber(bad.toByteArray()) }
+        }
+        val e = assertThrows(WalletException.BadPhrase::class.java) { wallet(CODE_A1.dropLast(1)) }
+        assertFalse(e.toString().contains("xslsub"))
     }
 
     @Test

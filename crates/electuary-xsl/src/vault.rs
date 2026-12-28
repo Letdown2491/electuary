@@ -9,6 +9,8 @@
 //! made by Scruple's wallet. This module reads and writes the first and computes the checks the
 //! second carries; the JSON itself is left to the caller.
 
+use zeroize::Zeroizing;
+
 use crate::params::Network;
 use crate::types::{address_hash_v2, blake3_domain, MAX_MULTISIG_KEYS, PK_LEN};
 use crate::Hash32;
@@ -507,7 +509,8 @@ pub fn base64url_decode(s: &str) -> Result<Vec<u8>, String> {
     if input.len() % 4 == 1 {
         return Err("invalid base64url length".into());
     }
-    let mut out = Vec::with_capacity(input.len() / 4 * 3 + 2);
+    // It may hold a seed, so what was read before an error is wiped.
+    let mut out = Zeroizing::new(Vec::with_capacity(input.len() / 4 * 3 + 2));
     for chunk in input.chunks(4) {
         let mut n = 0u32;
         for (i, &c) in chunk.iter().enumerate() {
@@ -529,7 +532,7 @@ pub fn base64url_decode(s: &str) -> Result<Vec<u8>, String> {
             out.push((n >> (16 - 8 * i)) as u8);
         }
     }
-    Ok(out)
+    Ok(std::mem::take(&mut *out))
 }
 
 #[cfg(test)]

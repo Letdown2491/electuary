@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  Wallet, newPhrase, newWalletBirthday, checkAddress, smallestPayment, encryptPhrase, decryptPhrase,
+  Wallet, newPhrase, newWalletBirthday, checkAddress, smallestPayment, encryptPhrase, decryptPhrase, deviceCodeNumber,
   PHRASE_A, PHRASE_B, bytes, text, wasm,
 } from "./load.mjs";
+
+// Device 1 of PHRASE_A, from SIP-0003.
+const CODE_A1 = "xslsubAAQEAAADdpX_NsIenK_CIWQ_HLRGyCgtodNE-VFvfCY84YGHNXLWcRfBX9mbMQwZggJTZOcRZyI6kpfeihbg7KWuUha0QA87XVQ";
 
 const wallet = (phrase) => Wallet.create(bytes(phrase), "devnet");
 
@@ -52,6 +55,22 @@ test("phrases can be typed loosely", () => {
   const address = wallet(PHRASE_B).receiveAddress();
   const typed = "  " + PHRASE_B.toUpperCase().replaceAll(" ", "\n ") + " ";
   assert.equal(wallet(typed).receiveAddress(), address);
+});
+
+test("device codes open their own wallet", () => {
+  assert.equal(deviceCodeNumber(bytes(` ${CODE_A1}\n`)), 1);
+  const w = wallet(CODE_A1);
+  assert.notEqual(w.receiveAddress(), wallet(PHRASE_A).receiveAddress());
+  const saved = w.save();
+  assert.ok(!text(saved).includes("xslsub"));
+  const locked = Wallet.openLocked(saved);
+  assert.equal(caught(() => locked.unlock(bytes(PHRASE_A))).kind, "wrongPhrase");
+  locked.unlock(bytes(CODE_A1));
+  assert.equal(locked.isLocked(), false);
+  for (const bad of [PHRASE_A, CODE_A1.slice(0, -1), CODE_A1.replace("AQEA", "AQIA")]) {
+    assert.equal(caught(() => deviceCodeNumber(bytes(bad))).kind, "badPhrase");
+  }
+  assert.ok(!String(caught(() => wallet(CODE_A1.slice(0, -1)))).includes("xslsub"));
 });
 
 test("phrases stay out of errors", () => {

@@ -14,6 +14,7 @@ use electuary_protocol::Fees;
 use electuary_xsl::address;
 use electuary_xsl::keys::phrase_from_entropy;
 use electuary_xsl::params;
+use electuary_xsl::subseed::SubSeed;
 use futures_util::future::join_all;
 use rand_core::{OsRng, RngCore};
 use zeroize::{Zeroize, Zeroizing};
@@ -34,11 +35,12 @@ uniffi::setup_scaffolding!("electuary");
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum WalletError {
-    /// The recovery phrase isn't valid.
+    /// The recovery phrase or device code isn't valid.
     #[error("{0}")]
     BadPhrase(String),
-    /// The recovery phrase is valid, but belongs to a different wallet than the saved one.
-    #[error("that recovery phrase belongs to a different wallet")]
+    /// The recovery phrase or device code is valid, but belongs to a different wallet than the
+    /// saved one.
+    #[error("that belongs to a different wallet")]
     WrongPhrase,
     /// The wallet is locked, and this needs its keys.
     #[error("the wallet is locked")]
@@ -217,6 +219,21 @@ pub fn new_phrase() -> Vec<u8> {
     let bytes = phrase.as_bytes().to_vec();
     phrase.zeroize();
     bytes
+}
+
+/// Check a device code (`xslsubA...`, a SIP-0003 sub-seed), as UTF-8 text, and give its number in
+/// the wallet that made it. Throws `BadPhrase` if it's damaged, or is something else.
+///
+/// A device code gives a second device its own wallet, so that one phrase isn't used in two
+/// places. It can spend that wallet's money, so protect and wipe it as you would a phrase.
+#[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
+pub fn device_code_number(code: Vec<u8>) -> Result<u32, WalletError> {
+    let code = Zeroizing::new(code);
+    std::str::from_utf8(&code)
+        .map_err(|_| "that isn't text".to_string())
+        .and_then(|text| SubSeed::from_code(text.trim()))
+        .map(|sub| sub.index())
+        .map_err(WalletError::BadPhrase)
 }
 
 /// The birthday to give a wallet made now, so it skips blocks that can't concern it. Show it

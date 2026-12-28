@@ -34,7 +34,7 @@ use electuary_client::{
 use electuary_client::{Account, HistoryEntry};
 use electuary_protocol::StreamMessage;
 use electuary_xsl::address::{format_address, parse_address};
-use electuary_xsl::keys::{phrase_from_entropy, MasterSeed};
+use electuary_xsl::keys::{phrase_from_entropy, tidy_typed, MasterSeed};
 use electuary_xsl::params::{Network, GRAINS_PER_XSL};
 use electuary_xsl::partial::PartialTx;
 use electuary_xsl::types::{OutPoint, Transaction};
@@ -68,7 +68,8 @@ enum Command {
         #[arg(long = "server", required = true)]
         servers: Vec<String>,
     },
-    /// Restore a wallet from its recovery phrase (the same 24 words as the Scruple wallet).
+    /// Restore a wallet from its recovery phrase (the same 24 words as the Scruple wallet), or
+    /// open one from a device code (`xslsubA...`) that another wallet made.
     Restore {
         /// Electuary server URL. Give it twice, for servers run by different people, so the wallet
         /// can double-check their answers.
@@ -434,7 +435,7 @@ impl Session {
     }
 
     fn seed(&self) -> MasterSeed {
-        MasterSeed::from_phrase(&self.contents.phrase).unwrap_or_else(|e| fail(e))
+        MasterSeed::from_typed(&self.contents.phrase).unwrap_or_else(|e| fail(e))
     }
 
     fn servers(&self) -> Vec<HttpServer> {
@@ -542,7 +543,7 @@ fn new_wallet(
             path.display()
         ));
     }
-    MasterSeed::from_phrase(&phrase).unwrap_or_else(|e| fail(e));
+    MasterSeed::from_typed(&phrase).unwrap_or_else(|e| fail(e));
     let servers = checked_servers(servers);
     let password = password(true);
     let session = Session {
@@ -585,7 +586,7 @@ async fn main() {
         }
         Command::Restore { servers, birthday } => {
             let typed = Zeroizing::new(if std::io::stdin().is_terminal() {
-                rpassword::prompt_password("Recovery phrase (input hidden): ")
+                rpassword::prompt_password("Recovery phrase or device code (input hidden): ")
                     .unwrap_or_else(|e| fail(e))
             } else {
                 let mut line = String::new();
@@ -595,17 +596,16 @@ async fn main() {
                     .unwrap_or_else(|e| fail(e));
                 line
             });
-            let phrase = Zeroizing::new(
-                typed
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .to_lowercase(),
-            );
             if birthday.is_none() {
                 eprintln!("no birthday given, so the restore checks every block since the first");
             }
-            let mut s = new_wallet(&cli, network, phrase, servers.clone(), *birthday);
+            let mut s = new_wallet(
+                &cli,
+                network,
+                tidy_typed(&typed),
+                servers.clone(),
+                *birthday,
+            );
             s.sync().await;
             print_balance(&s);
         }

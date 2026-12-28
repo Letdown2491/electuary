@@ -476,16 +476,8 @@ async fn broadcast(
 fn read_phrase(phrase: Vec<u8>) -> Result<MasterSeed, WalletError> {
     let phrase = Zeroizing::new(phrase);
     let text = std::str::from_utf8(&phrase)
-        .map_err(|_| WalletError::BadPhrase("the recovery phrase isn't text".into()))?;
-    // As people type it: any spacing, any case.
-    let mut words = Zeroizing::new(String::with_capacity(text.len()));
-    for word in text.split_whitespace() {
-        if !words.is_empty() {
-            words.push(' ');
-        }
-        words.extend(word.chars().flat_map(char::to_lowercase));
-    }
-    MasterSeed::from_phrase(&words).map_err(WalletError::BadPhrase)
+        .map_err(|_| WalletError::BadPhrase("that isn't text".into()))?;
+    MasterSeed::from_typed(text).map_err(WalletError::BadPhrase)
 }
 
 /// Enough for 20 payments to a locked wallet, as half of them are for change.
@@ -494,6 +486,11 @@ const SPARE_KEYS: u32 = 40;
 #[cfg_attr(not(target_arch = "wasm32"), uniffi::export)]
 impl Wallet {
     /// Make a wallet from a recovery phrase, as UTF-8 text.
+    ///
+    /// A device code (`xslsubA...`, a SIP-0003 sub-seed) works here and wherever else a phrase
+    /// does. It opens a separate wallet from the one whose phrase made it, so the two can be used
+    /// at once. See [`device_code_number`](crate::device_code_number). The code may have been used
+    /// before, so give it a birthday only if the user knows one, never [`new_wallet_birthday`](crate::new_wallet_birthday).
     ///
     /// `birthday` is a block height from before the wallet's first payment. A new wallet uses
     /// [`new_wallet_birthday`](crate::new_wallet_birthday). To restore one without knowing it,

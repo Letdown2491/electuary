@@ -25,7 +25,7 @@ export interface Server {
 export interface WalletError extends Error {
   name: "WalletError";
   /**
-   * - `badPhrase`: the recovery phrase isn't valid.
+   * - `badPhrase`: the recovery phrase or device code isn't valid.
    * - `wrongPhrase`: it's valid, but belongs to a different wallet.
    * - `locked`: this needs the wallet's keys; call `unlock`.
    * - `busy`: a sync or another call is changing the wallet. Wait for it.

@@ -75,6 +75,11 @@ impl Wallet {
     /// with zeros once the wallet is made. Give a restored wallet its birthday if the user has it,
     /// and a new one `newWalletBirthday(network)`; without one, a restore starts from the first
     /// block.
+    ///
+    /// A device code (`xslsubA...`, a SIP-0003 sub-seed) works here and wherever else a phrase
+    /// does. It opens a separate wallet from the one whose phrase made it, so the two can be used
+    /// at once. See `deviceCodeNumber`. The code may have been used
+    /// before, so give it a birthday only if the user knows one, never `newWalletBirthday`.
     pub fn create(
         phrase: Vec<u8>,
         #[wasm_bindgen(unchecked_param_type = "Network")] network_name: JsValue,

@@ -3,6 +3,8 @@
 //! A wallet's 24 words give a 64-byte BIP39 seed (empty passphrase). Key `i` comes from feeding
 //! `BLAKE3("scruple-hd-v1" || seed || u32_le(i))` into a ChaCha20 RNG and running SQIsign key
 //! generation with it. Even indices are receive addresses and odd indices are change.
+//!
+//! A sub-seed is a 64-byte seed too, and gives keys the same way.
 
 use bip39::{Language, Mnemonic};
 use rand_chacha::ChaCha20Rng;
@@ -10,8 +12,29 @@ use rand_core::{CryptoRng, RngCore, SeedableRng};
 use sqisign_rs::{Level1, SigningKey};
 use zeroize::Zeroizing;
 
+use crate::subseed::{looks_like_code, SubSeed};
 use crate::types::{address_hash_v1, PK_LEN, SIG_LEN};
 use crate::Hash32;
+
+/// What someone typed or pasted, as [`MasterSeed::from_typed`] reads it: a recovery phrase in lower
+/// case with single spaces, or a sub-seed code without the space around it. Store this form.
+pub fn tidy_typed(text: &str) -> Zeroizing<String> {
+    let text = text.trim();
+    // Never longer than `text`, so it never moves and leaves a copy behind.
+    let mut tidy = Zeroizing::new(String::with_capacity(text.len()));
+    if looks_like_code(text) {
+        tidy.push_str(text);
+        return tidy;
+    }
+    for word in text.split_whitespace() {
+        if !tidy.is_empty() {
+            tidy.push(' ');
+        }
+        // The words are all ASCII.
+        tidy.extend(word.chars().map(|c| c.to_ascii_lowercase()));
+    }
+    tidy
+}
 
 /// A wallet's 64-byte master seed.
 pub struct MasterSeed(Zeroizing<[u8; 64]>);
@@ -22,6 +45,16 @@ impl MasterSeed {
         let mnemonic = Mnemonic::parse_in(Language::English, phrase.trim())
             .map_err(|e| format!("invalid recovery phrase: {e}"))?;
         Ok(Self(Zeroizing::new(mnemonic.to_seed(""))))
+    }
+
+    /// Read what someone typed or pasted: a recovery phrase in any case and spacing, or a
+    /// sub-seed code (see [`subseed`](crate::subseed)), whose case matters.
+    pub fn from_typed(text: &str) -> Result<Self, String> {
+        let text = tidy_typed(text);
+        if looks_like_code(&text) {
+            return SubSeed::from_code(&text).map(SubSeed::into_seed);
+        }
+        Self::from_phrase(&text)
     }
 
     /// Wrap raw seed bytes.

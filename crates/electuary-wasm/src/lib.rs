@@ -112,6 +112,16 @@ pub fn new_phrase() -> Vec<u8> {
     m::new_phrase()
 }
 
+/// Check a device code (`xslsubA...`, a SIP-0003 sub-seed), given as UTF-8 bytes, and give its
+/// number in the wallet that made it. Throws `badPhrase` if it's damaged, or is something else.
+///
+/// A device code gives a second device its own wallet, so that one phrase isn't used in two
+/// places. It can spend that wallet's money, so protect and wipe it as you would a phrase.
+#[wasm_bindgen(js_name = deviceCodeNumber)]
+pub fn device_code_number(code: Vec<u8>) -> Result<u32, JsValue> {
+    m::device_code_number(code).map_err(error)
+}
+
 /// The birthday to give a wallet made now, so it skips blocks that can't concern it. Show it with
 /// the phrase: restoring with it is much faster.
 #[wasm_bindgen(js_name = newWalletBirthday)]

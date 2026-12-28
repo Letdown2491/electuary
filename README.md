@@ -67,6 +67,8 @@ target/release/electuary-wallet watch
 
 A new wallet records a birthday, shown with its recovery phrase. Restoring with `--birthday <block>` starts near it instead of at the first block, using checkpoints built into each release; without it, nothing is missed, but the restore takes longer.
 
+`restore` also takes a device code, which starts with `xslsubA`. The wallet that holds your phrase makes these, to give a second device its own wallet, separate from the first.
+
 A multisig vault needs several cosigners' signatures to spend, and works with Scruple's own wallets on desktop and Android. To make one, the wallet sends an invite and each cosigner replies with their keys:
 
 ```bash

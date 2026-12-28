@@ -295,3 +295,18 @@ fn invites_and_replies_survive_damage() {
         }
     }
 }
+
+#[test]
+fn device_codes_survive_damage() {
+    use electuary_xsl::keys::MasterSeed;
+    use electuary_xsl::subseed::SubSeed;
+
+    // From SIP-0003.
+    let code = "xslsubAAQEAAABWn92CGnkCjd5NnzggqBeK-VCu4gHnmEUoxdy41lWLnFqzkd39vEQDiKW2KiwXiFR9dQGTaC92OHe0ypmtXupYToe9lA";
+    for m in mutations(code.as_bytes(), 5_000, 17) {
+        if let Ok(s) = std::str::from_utf8(&m) {
+            assert_eq!(SubSeed::from_code(s).is_ok(), s == code);
+            let _ = MasterSeed::from_typed(s);
+        }
+    }
+}

@@ -65,6 +65,8 @@ Android can kill an app without warning, so save about every 15 seconds during a
 
 **Wipe phrases.** They're byte arrays rather than strings so that you can: call `phrase.fill(0)` as soon as you're done. The library clears its own memory as it frees it. `lock()` the wallet to drop its keys when the app locks.
 
+**Offer device codes to people whose phrase is in use elsewhere.** Two wallets on one phrase can share eCash secrets and lose money, so SIP-0003 gives each extra device its own code, starting `xslsubA`. When someone enters a phrase, ask whether another app still uses it. If so, don't store the phrase, and ask for a code instead: `Wallet.create` takes one in place of a phrase, and `deviceCodeNumber` checks it. A code may have been used before, on a lost phone say, so pass a null birthday unless the user knows it: `newWalletBirthday` would hide older payments. A code's wallet has its own balance and can spend it, so protect the code like a phrase. Electuary doesn't make codes; the wallet with the phrase does.
+
 **Cancel the sync before paying.** Only one call can change the wallet at a time, and the others throw `WalletException.Busy`. Canceling loses nothing.
 
 **Treat `Unsure` as "maybe sent".** If the connection drops while sending, nobody knows whether the payment got out. The wallet keeps it as pending. Sync to find out, or call `resubmit`, which can't pay twice. Never make a new payment in its place. Only `Refused` means it wasn't sent. An app that's canceled or killed while sending should also treat the payment as "maybe sent", so save as soon as the app can.

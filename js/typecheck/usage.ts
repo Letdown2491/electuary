@@ -1,7 +1,7 @@
 // Compiled with tsc --noEmit, never run: it checks that the types allow what the guide shows, and
 // that the hand-written ones match what the library returns.
 import init, {
-  Wallet, HttpServer, newPhrase, checkAddress, feeRates, encryptPhrase, decryptPhrase, smallestPayment,
+  Wallet, HttpServer, newPhrase, checkAddress, feeRates, encryptPhrase, decryptPhrase, smallestPayment, deviceCodeNumber,
   type Server, type SyncReport, type Progress, type WalletError, type HistoryEntry,
 } from "electuary";
 
@@ -15,6 +15,8 @@ export async function example(saved: Uint8Array | null, password: string): Promi
   const sealed: string = encryptPhrase(phrase, password);
   const wallet = saved ? Wallet.open(decryptPhrase(sealed, password), saved) : Wallet.create(phrase, "mainnet");
   phrase.fill(0);
+  const device: number = deviceCodeNumber(new TextEncoder().encode("xslsubA..."));
+  console.log(device);
   const locked = Wallet.openLocked(wallet.save());
 
   // Options and accounts can be left out.

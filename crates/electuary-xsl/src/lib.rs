@@ -22,6 +22,7 @@ pub mod pairing;
 pub mod params;
 pub mod partial;
 pub mod pow;
+pub mod subseed;
 pub mod tx;
 pub mod types;
 pub mod vault;
