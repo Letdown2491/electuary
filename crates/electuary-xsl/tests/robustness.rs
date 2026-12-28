@@ -260,7 +260,12 @@ fn invites_and_replies_survive_damage() {
         role: CosignerRole::Phone,
         label: "phone".into(),
         pool: vec![[2; PK_LEN], [5; PK_LEN], [6; PK_LEN]],
+        named: false,
         pop: [9; SIG_LEN],
+    };
+    let named = Response {
+        named: true,
+        ..reply.clone()
     };
     let invite_msg = invite.to_xslms(Network::Testnet).unwrap();
     let reply_msg = reply.to_xslms(Network::Testnet).unwrap();
@@ -274,10 +279,13 @@ fn invites_and_replies_survive_damage() {
             assert_eq!(Invite::from_xslms(&again).unwrap(), (net, decoded));
         }
     }
-    for m in mutations(&unwrap(&reply_msg, b'r').unwrap(), 5_000, 14) {
-        if let Ok((net, decoded)) = Response::from_xslms(&wrap(b'r', m)) {
-            let again = decoded.to_xslms(net).unwrap();
-            assert_eq!(Response::from_xslms(&again).unwrap(), (net, decoded));
+    let named_msg = named.to_xslms(Network::Testnet).unwrap();
+    for (msg, seed) in [(&reply_msg, 14), (&named_msg, 16)] {
+        for m in mutations(&unwrap(msg, b'r').unwrap(), 5_000, seed) {
+            if let Ok((net, decoded)) = Response::from_xslms(&wrap(b'r', m)) {
+                let again = decoded.to_xslms(net).unwrap();
+                assert_eq!(Response::from_xslms(&again).unwrap(), (net, decoded));
+            }
         }
     }
     for m in mutations(reply_msg.as_bytes(), 2_000, 15) {

@@ -28,6 +28,7 @@ class DevnetTest {
     private fun rpc(method: String, params: String): String {
         val connection = URL(System.getenv("ELECTUARY_DEVNET_RPC")!!).openConnection() as HttpURLConnection
         val cookie = File(System.getenv("ELECTUARY_DEVNET_COOKIE")!!).readText().trim()
+        connection.setRequestProperty("Content-Type", "application/json")
         connection.setRequestProperty("X-Scruple-Cookie", cookie)
         connection.readTimeout = 600_000
         connection.doOutput = true

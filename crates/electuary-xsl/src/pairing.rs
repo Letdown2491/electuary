@@ -16,12 +16,13 @@ use crate::params::Network;
 use crate::types::{blake3_domain, MAX_MULTISIG_KEYS, PK_LEN, SIG_LEN};
 use crate::vault::{
     check_label, network_from_wire, network_to_wire, unwrap, wrap, write_label, Bytes, Cosigner,
-    CosignerRole, MAX_VAULT_POOL_SIZE, XSLMS_VERSION, XSLMS_VERSION_POOL,
+    CosignerRole, MAX_VAULT_POOL_SIZE, XSLMS_VERSION, XSLMS_VERSION_NAMED, XSLMS_VERSION_POOL,
 };
 use crate::Hash32;
 
 const POP_DOMAIN: &[u8] = b"scruple-ms-pop-v1";
 const POP_POOL_DOMAIN: &[u8] = b"scruple-ms-pop-v2";
+const POP_NAMED_DOMAIN: &[u8] = b"scruple-ms-pop-v3";
 const MAX_CALLBACK_URL_BYTES: usize = 64;
 
 /// An invitation to join a vault.
@@ -197,7 +198,11 @@ pub struct Response {
     pub label: String,
     /// Keys `0..pool_size` at the invite's account.
     pub pool: Vec<[u8; PK_LEN]>,
-    /// Key 0's signature over [`Response::pop_digest`].
+    /// Whether the proof also covers `role` and `label`, as in version 3 replies. In older ones
+    /// only the keys are proven, and whoever carried the reply could have changed the rest.
+    pub named: bool,
+    /// Key 0's signature over [`Response::pop_digest`], or [`Response::pop_digest_named`] if
+    /// `named`.
     pub pop: [u8; SIG_LEN],
 }
 
@@ -227,7 +232,37 @@ impl Response {
         blake3_domain(POP_POOL_DOMAIN, &data)
     }
 
+    /// What key 0 signs in a version 3 reply: as [`Response::pop_digest`], with the joiner's
+    /// device kind and name after its key 0, and the pool's size and hash even for a single key.
+    /// `pool` must not be empty.
+    pub fn pop_digest_named(
+        network: Network,
+        session: &[u8; 8],
+        creator_key0: &[u8; PK_LEN],
+        role: CosignerRole,
+        label: &str,
+        pool: &[[u8; PK_LEN]],
+    ) -> Hash32 {
+        let mut data = vec![network_to_wire(network)];
+        data.extend_from_slice(session);
+        data.extend_from_slice(creator_key0);
+        data.extend_from_slice(&pool[0]);
+        data.push(role.to_wire());
+        // Scruple trims the name before it signs or checks it.
+        write_label(&mut data, label.trim());
+        let mut h = blake3::Hasher::new();
+        for pk in &pool[1..] {
+            h.update(pk);
+        }
+        data.extend_from_slice(&(pool.len() as u16).to_le_bytes());
+        data.extend_from_slice(h.finalize().as_bytes());
+        blake3_domain(POP_NAMED_DOMAIN, &data)
+    }
+
     /// Reply to `invite` with `pool`, signing with `key0`, which must be the pool's first key.
+    ///
+    /// This makes a version 1 or 2 reply, not a version 3 one: Scruple up to 0.1.1 and Electuary
+    /// up to 0.5.1 can't read version 3, while newer ones still take the older versions.
     pub fn new(
         network: Network,
         invite: &Invite,
@@ -249,6 +284,7 @@ impl Response {
             role,
             label,
             pool,
+            named: false,
             pop,
         })
     }
@@ -270,7 +306,18 @@ impl Response {
         if let Some(i) = self.pool.iter().position(|pk| !valid_pubkey(pk)) {
             return Err(format!("key {i} in that reply isn't a real SQIsign key"));
         }
-        let digest = Self::pop_digest(network, &self.session, &invite.key0, &self.pool);
+        let digest = if self.named {
+            Self::pop_digest_named(
+                network,
+                &self.session,
+                &invite.key0,
+                self.role,
+                &self.label,
+                &self.pool,
+            )
+        } else {
+            Self::pop_digest(network, &self.session, &invite.key0, &self.pool)
+        };
         if !verify_signature(&self.pool[0], &digest, &self.pop) {
             return Err("that reply's proof of key ownership doesn't check out".into());
         }
@@ -293,21 +340,18 @@ impl Response {
         if self.pool.is_empty() || self.pool.len() > MAX_VAULT_POOL_SIZE {
             return Err(format!("pool size {} is out of range", self.pool.len()));
         }
-        let pooled = self.pool.len() > 1;
-        let mut body = vec![
-            if pooled {
-                XSLMS_VERSION_POOL
-            } else {
-                XSLMS_VERSION
-            },
-            network_to_wire(network),
-        ];
+        let version = match (self.named, self.pool.len()) {
+            (true, _) => XSLMS_VERSION_NAMED,
+            (false, 1) => XSLMS_VERSION,
+            (false, _) => XSLMS_VERSION_POOL,
+        };
+        let mut body = vec![version, network_to_wire(network)];
         body.extend_from_slice(&self.session);
         body.push(self.role.to_wire());
         write_label(&mut body, &self.label);
         body.extend_from_slice(&self.pool[0]);
         body.extend_from_slice(&self.pop);
-        if pooled {
+        if version != XSLMS_VERSION {
             body.extend_from_slice(&((self.pool.len() - 1) as u16).to_le_bytes());
             for pk in &self.pool[1..] {
                 body.extend_from_slice(pk);
@@ -322,7 +366,7 @@ impl Response {
         let body = unwrap(message.trim(), b'r')?;
         let mut r = Bytes(&body);
         let version = r.u8()?;
-        if version != XSLMS_VERSION && version != XSLMS_VERSION_POOL {
+        if ![XSLMS_VERSION, XSLMS_VERSION_POOL, XSLMS_VERSION_NAMED].contains(&version) {
             return Err(format!("unsupported reply version {version}"));
         }
         let network = network_from_wire(r.u8()?)?;
@@ -334,7 +378,7 @@ impl Response {
         let label = r.label()?;
         let mut pool = vec![r.key()?];
         let pop = r.take(SIG_LEN)?.try_into().expect("SIG_LEN bytes");
-        if version == XSLMS_VERSION_POOL {
+        if version != XSLMS_VERSION {
             let extra = usize::from(r.u16()?);
             if 1 + extra > MAX_VAULT_POOL_SIZE {
                 return Err(format!("pool size {} is out of range", 1 + extra));
@@ -356,6 +400,7 @@ impl Response {
                 role,
                 label,
                 pool,
+                named: version == XSLMS_VERSION_NAMED,
                 pop,
             },
         ))
@@ -425,6 +470,48 @@ mod tests {
         let mut other = invite.clone();
         other.callback = Some("http://8.8.8.8:18334/pair".into());
         assert!(other.to_xslms(Network::Devnet).is_err());
+    }
+
+    /// Version 3 replies made by Scruple's own code (commit e9ea86a), with one key and with three,
+    /// from the seed `[2; 64]` to an invite from the seed `[1; 64]`.
+    #[test]
+    fn scruples_named_replies_verify() {
+        let a = MasterSeed::from_bytes([1; 64]);
+        let b = MasterSeed::from_bytes([2; 64]);
+        let messages = include_str!("../tests/data/named-replies.txt");
+        for (msg, pool_size) in messages.lines().zip([1u16, 3]) {
+            let invite = Invite {
+                session: [5; 8],
+                threshold: 2,
+                total: 2,
+                name: "Savings".into(),
+                role: CosignerRole::Desktop,
+                label: "pc".into(),
+                key0: a.vault_key_at(3, 0).pubkey,
+                callback: None,
+                account: 3,
+                pool_size,
+            };
+            let (net, reply) = Response::from_xslms(msg).unwrap();
+            assert_eq!(net, Network::Devnet);
+            assert!(reply.named);
+            assert_eq!(reply.role, CosignerRole::Phone);
+            assert_eq!(reply.label, "phone");
+            assert_eq!(reply.pool, b.vault_pool(3, u32::from(pool_size), &|_| {}));
+            reply.verify(net, &invite).unwrap();
+            assert_eq!(reply.to_xslms(net).unwrap(), msg);
+
+            // The name and device kind are covered too, and can't be freed by calling it older.
+            let mut renamed = reply.clone();
+            renamed.label = "laptop".into();
+            assert!(renamed.verify(net, &invite).is_err());
+            let mut other_kind = reply.clone();
+            other_kind.role = CosignerRole::OfflineBackup;
+            assert!(other_kind.verify(net, &invite).is_err());
+            let mut older = reply.clone();
+            older.named = false;
+            assert!(older.verify(net, &invite).is_err());
+        }
     }
 
     #[test]

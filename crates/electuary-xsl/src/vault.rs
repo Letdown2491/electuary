@@ -23,6 +23,8 @@ const FINGERPRINT_DOMAIN: &[u8] = b"scruple-ms-fingerprint-v1";
 const BACKUP_DOMAIN: &[u8] = b"scruple-vault-backup-v1";
 pub(crate) const XSLMS_VERSION: u8 = 1;
 pub(crate) const XSLMS_VERSION_POOL: u8 = 2;
+/// Replies whose proof also covers the joiner's device kind and name.
+pub(crate) const XSLMS_VERSION_NAMED: u8 = 3;
 
 /// What kind of device holds a cosigner's key. Shown to users; it changes nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

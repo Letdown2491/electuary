@@ -36,6 +36,9 @@ const BLOCK_BYTES: u64 = 1_000_000;
 /// Most new mempool transactions fetched per poll, so a flood never delays new blocks. The rest
 /// wait for the next poll, at most a second later.
 const MAX_FETCH_PER_POLL: usize = 500;
+/// Mempool transactions asked for per `mempool` call: the most Scruple's node lists at once. A
+/// node from before it had pages (0.1.1 and older) ignores this and lists everything.
+const MEMPOOL_PAGE: usize = 10_000;
 
 /// What the server knows about one block.
 pub struct Entry {
@@ -352,6 +355,27 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Every transaction in the node's mempool, with its fee. The node lists them in pages, so this
+/// asks until it has as many as the node counts.
+async fn list_mempool(rpc: &Rpc) -> Result<HashMap<Hash32, u64>, String> {
+    let mut listed = HashMap::new();
+    let mut offset = 0;
+    loop {
+        let params = json!({ "offset": offset, "limit": MEMPOOL_PAGE });
+        let resp = rpc.call("mempool", params).await?;
+        let txs = resp["txs"].as_array().ok_or("node mempool has no txs")?;
+        listed.extend(txs.iter().filter_map(|t| {
+            let txid = hash_from_hex(t["txid"].as_str()?).ok()?;
+            Some((txid, t["fee"].as_u64().unwrap_or(0)))
+        }));
+        offset += txs.len();
+        let count = resp["count"].as_u64().unwrap_or(0);
+        if txs.is_empty() || offset as u64 >= count {
+            return Ok(listed);
+        }
+    }
+}
+
 /// Batch new mempool transactions and evict ones that left without confirming. Returns whether
 /// the mempool changed.
 async fn sync_mempool(
@@ -360,16 +384,7 @@ async fn sync_mempool(
     stream: &Stream,
     confirmed: &HashSet<Hash32>,
 ) -> Result<bool, String> {
-    let resp = rpc.call("mempool", json!({})).await?;
-    let listed: HashMap<Hash32, u64> = resp["txs"]
-        .as_array()
-        .ok_or("node mempool has no txs")?
-        .iter()
-        .filter_map(|t| {
-            let txid = hash_from_hex(t["txid"].as_str()?).ok()?;
-            Some((txid, t["fee"].as_u64().unwrap_or(0)))
-        })
-        .collect();
+    let listed = list_mempool(rpc).await?;
 
     // Confirmed transactions leave quietly; others leave after two polls missing, so a block
     // the server hasn't indexed yet doesn't look like an eviction.
@@ -582,6 +597,50 @@ pub async fn follow(rpc: Rpc, index: SharedIndex, stream: Stream, mut chain: Cha
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rpc::Auth;
+    use axum::{routing::post, Json, Router};
+    use serde_json::Value;
+
+    /// A node with `total` unconfirmed transactions that lists at most `page` per call, or all of
+    /// them whatever it's asked if `page` is `None`, as nodes did before they had pages.
+    async fn node_with_mempool(total: usize, page: Option<usize>) -> Rpc {
+        let answer = move |Json(req): Json<Value>| async move {
+            let asked = |name: &str| req["params"][name].as_u64().unwrap() as usize;
+            let (from, to) = match page {
+                Some(page) => {
+                    let from = asked("offset").min(total);
+                    (from, total.min(from + asked("limit").min(page)))
+                }
+                None => (0, total),
+            };
+            let txs: Vec<Value> = (from..to)
+                .map(|i| json!({ "txid": format!("{i:064x}"), "fee": i }))
+                .collect();
+            Json(json!({ "ok": true, "result": { "count": total, "txs": txs } }))
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let app = Router::new().route("/", post(answer));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Rpc::new(&addr, Auth::Token("t".into()))
+    }
+
+    #[tokio::test]
+    async fn the_whole_mempool_is_listed_however_the_node_pages_it() {
+        for (total, page) in [
+            (0, Some(1_000)),
+            (1_000, Some(1_000)),
+            (2_500, Some(1_000)),
+            (10_001, Some(MEMPOOL_PAGE)),
+            (10_001, None),
+        ] {
+            let listed = list_mempool(&node_with_mempool(total, page).await)
+                .await
+                .unwrap();
+            assert_eq!(listed.len(), total, "pages of {page:?}");
+            assert!(listed.values().all(|fee| *fee < total as u64));
+        }
+    }
 
     #[test]
     fn only_an_unknown_method_means_no_wait_tip() {

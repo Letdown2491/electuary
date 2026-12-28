@@ -17,7 +17,7 @@ RPC=127.0.0.1:38332
 
 if [ "${1:-}" = mine ]; then
     threads=$(( $(nproc) > 64 ? 64 : $(nproc) ))
-    curl -s -X POST -H "X-Scruple-Cookie: $(cat "$DATA/node/.cookie")" \
+    curl -s -X POST -H "Content-Type: application/json" -H "X-Scruple-Cookie: $(cat "$DATA/node/.cookie")" \
         -d "{\"method\":\"mine\",\"params\":{\"address\":\"${2:?give an address}\",\"blocks\":${3:-1},\"threads\":$threads}}" \
         "http://$RPC/" | jq -e 'if .ok then "mined" else .error end'
     exit

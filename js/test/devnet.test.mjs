@@ -11,7 +11,7 @@ async function rpc(method, params) {
   const cookie = readFileSync(process.env.ELECTUARY_DEVNET_COOKIE, "utf8").trim();
   const response = await fetch(process.env.ELECTUARY_DEVNET_RPC, {
     method: "POST",
-    headers: { "X-Scruple-Cookie": cookie },
+    headers: { "Content-Type": "application/json", "X-Scruple-Cookie": cookie },
     body: JSON.stringify({ method, params }),
   });
   return response.json();

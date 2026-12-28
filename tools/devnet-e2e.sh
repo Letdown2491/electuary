@@ -39,7 +39,7 @@ PIDS+=($!)
 for _ in $(seq 60); do [ -s "$WORK/node/.cookie" ] && break; sleep 0.5; done
 [ -s "$WORK/node/.cookie" ] || die "the node didn't start"
 rpc() {
-    curl -sf -X POST -H "X-Scruple-Cookie: $(cat "$WORK/node/.cookie")" \
+    curl -sf -X POST -H "Content-Type: application/json" -H "X-Scruple-Cookie: $(cat "$WORK/node/.cookie")" \
         -d "{\"method\":\"$1\",\"params\":$2}" http://127.0.0.1:18332/
 }
 start_server() {
