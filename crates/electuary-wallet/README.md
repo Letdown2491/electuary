@@ -39,7 +39,7 @@ These commands are for bash and zsh.
 
 ## Create a wallet
 
-Start fresh, with a small amount, and don't type in the recovery phrase that guards your savings. One server is enough, but two run by different people let the wallet compare their answers. The [network status page](https://electuary.xyz/status.html) lists the public ones.
+Start fresh, with a small amount, and don't type in the recovery phrase that guards your savings. One server is enough, but two run by different people let the wallet compare their answers. The [network pulse page](https://electuary.xyz/pulse.html#servers) lists the public ones.
 
 ```bash
 electuary-wallet create \

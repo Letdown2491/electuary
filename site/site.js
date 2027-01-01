@@ -86,7 +86,7 @@
   document.body.append(live);
   const announce = (text) => { live.textContent = ''; setTimeout(() => { live.textContent = text; }, 50); };
   // A button copies its data-copy value, or else the command beside it. Delegated, so buttons
-  // the status page adds later work too.
+  // the pulse page adds later work too.
   if (navigator.clipboard) {
     document.querySelectorAll('[data-copy]').forEach((btn) => { btn.hidden = false; });
     document.addEventListener('click', async (e) => {

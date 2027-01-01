@@ -45,7 +45,7 @@
       <a href="showcase.html">Showcase</a>
       <a href="build.html" aria-current="page">Build</a>
       <a href="run-a-server.html">Run a server</a>
-      <a href="status.html">Status</a>
+      <a href="pulse.html">Pulse</a>
       <a href="https://github.com/Letdown2491/electuary">GitHub</a>
     </nav>
     <details class="menu">
@@ -54,7 +54,7 @@
         <a href="showcase.html">Showcase</a>
         <a href="build.html" aria-current="page">Build</a>
         <a href="run-a-server.html">Run a server</a>
-        <a href="status.html">Status</a>
+        <a href="pulse.html">Pulse</a>
         <a href="https://github.com/Letdown2491/electuary">GitHub</a>
       </nav>
     </details>
@@ -120,7 +120,7 @@
             <p>Fees are low: 1 grain per byte</p>
           </div>
           <h3>Alerts and bots</h3>
-          <p>The live stream announces every new block, and every server reports its fees. The status page’s <a href="https://github.com/Letdown2491/electuary/blob/main/site/blocks.js">latest blocks</a> are a short example.</p>
+          <p>The live stream announces every new block, and every server reports its fees. The code that keeps the <a href="pulse.html">pulse page</a> live <a href="https://github.com/Letdown2491/electuary/blob/main/site/chain.js">is a short example</a>.</p>
         </div>
         <div class="idea">
           <div class="mock" aria-hidden="true">
@@ -129,7 +129,7 @@
             <p class="mock__row"><span>Two servers</span><b class="is-ok">healthy</b></p>
           </div>
           <h3>Dashboards</h3>
-          <p>Every server answers a small public status request. The <a href="status.html">network status page</a> is built on it, and <a href="https://github.com/Letdown2491/electuary/blob/main/site/status.js">its code</a> is a starting point.</p>
+          <p>Every server answers a small public status request. The pulse page’s <a href="pulse.html#servers">server list</a> is built on it, and <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.js">its code</a> is a starting point.</p>
         </div>
       </div>
     </div>
@@ -223,7 +223,7 @@ let spendable = state.balance()?.spendable; // in grains: 1 XSL is 100,000,000</
             <ul class="ticks">
               <li><strong>Save</strong> the state after every sync, even one that failed: the next carries on from there. Keep the recovery phrase encrypted. Apps with no keystore can use the library’s <code>password</code> feature.</li>
               <li><strong>Follow along</strong>, if you want payments the moment they’re sent: keep a WebSocket open to <code>wss://&lt;server&gt;/v1/stream</code> and pass its mempool batches to <code>match_batch</code>.</li>
-              <li><strong>Ship at least two servers</strong> run by different people, so the library can compare them. See the <a href="status.html">public ones</a>.</li>
+              <li><strong>Ship at least two servers</strong> run by different people, so the library can compare them. See the <a href="pulse.html#servers">public ones</a>.</li>
               <li><strong>Follow the <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md#9-privacy-rules-for-wallets">privacy rules for wallets</a></strong>, on decoys, request timing and submitting payments.</li>
             </ul>
           </div>
@@ -285,7 +285,7 @@ if (userAccepts(payment.details())) wallet.submit(servers, payment)</code></pre>
               <li><strong>Keep long calls off the main thread.</strong> Run <code>sync</code> and vault setup on <code>Dispatchers.Default</code>.</li>
               <li><strong>Save</strong> with <code>wallet.save()</code> after every sync, even one that failed or was canceled, and about every 15 seconds during a long one. Android can stop an app without warning.</li>
               <li><strong>Sync in the background</strong> with WorkManager, opening the wallet locked, so the recovery phrase can stay behind the user’s fingerprint.</li>
-              <li><strong>Ship at least two servers</strong> run by different people, so the library can compare them. See the <a href="status.html">public ones</a>.</li>
+              <li><strong>Ship at least two servers</strong> run by different people, so the library can compare them. See the <a href="pulse.html#servers">public ones</a>.</li>
             </ul>
           </div>
         </li>
@@ -355,7 +355,7 @@ if (await userAccepts(payment.details())) await wallet.submit(servers, payment);
               <li><strong>Keep the wallet off the page’s main thread.</strong> Making keys is slow in WebAssembly: a new wallet’s first sync takes about 8 seconds. Use a <code>Worker</code> in a web app, and the background service worker in an extension.</li>
               <li><strong>Save</strong> with <code>wallet.save()</code> after every sync, even one that failed or was stopped, and about every 15 seconds during a long one. Browsers stop background scripts without asking.</li>
               <li><strong>In an extension</strong>, add <code>'wasm-unsafe-eval'</code> to the extension pages’ <code>script-src</code>. Servers allow requests from any origin, so no host permissions are needed.</li>
-              <li><strong>Ship at least two servers</strong> run by different people, so the library can compare them. See the <a href="status.html">public ones</a>.</li>
+              <li><strong>Ship at least two servers</strong> run by different people, so the library can compare them. See the <a href="pulse.html#servers">public ones</a>.</li>
             </ul>
           </div>
         </li>
@@ -406,7 +406,7 @@ if (await userAccepts(payment.details())) await wallet.submit(servers, payment);
     <nav class="footer__links" aria-label="Project">
       <a href="https://github.com/Letdown2491/electuary">Source code</a>
       <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
-      <a href="status.html">Network status</a>
+      <a href="pulse.html">Network pulse</a>
       <a href="showcase.html">Showcase</a>
       <a href="build.html">Build on it</a>
       <a href="./#how">How it works</a>
@@ -416,7 +416,7 @@ if (await userAccepts(payment.details())) await wallet.submit(servers, payment);
       <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
       <a href="https://scruple.money/">Scruple</a>
     </nav>
-    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the pulse page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
   </div>
 </footer>
 <script src="site.js" defer></script>

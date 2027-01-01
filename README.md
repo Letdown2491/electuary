@@ -4,7 +4,7 @@ Electuary lets you build on [Scruple](https://github.com/scruple-money/scruple) 
 
 > **Status:** an early release, for testing. The server and a command-line wallet work end to end, and protocol v1 is settled, but nobody outside the project has audited the code. Don't trust it with more XSL than you can afford to lose.
 
-The website, [electuary.xyz](https://electuary.xyz/), has a guide for developers, a guide to running a server and a [live status page for the public servers](https://electuary.xyz/status.html).
+The website, [electuary.xyz](https://electuary.xyz/), has a guide for developers, a guide to running a server, and a [live page](https://electuary.xyz/pulse.html) that charts how the network is doing and checks every public server.
 
 ## How it works
 

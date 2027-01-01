@@ -45,7 +45,7 @@
       <a href="showcase.html">Showcase</a>
       <a href="build.html">Build</a>
       <a href="run-a-server.html" aria-current="page">Run a server</a>
-      <a href="status.html">Status</a>
+      <a href="pulse.html">Pulse</a>
       <a href="https://github.com/Letdown2491/electuary">GitHub</a>
     </nav>
     <details class="menu">
@@ -54,7 +54,7 @@
         <a href="showcase.html">Showcase</a>
         <a href="build.html">Build</a>
         <a href="run-a-server.html" aria-current="page">Run a server</a>
-        <a href="status.html">Status</a>
+        <a href="pulse.html">Pulse</a>
         <a href="https://github.com/Letdown2491/electuary">GitHub</a>
       </nav>
     </details>
@@ -183,7 +183,7 @@ SCRUPLE_RPC_TOKEN=&lt;the contents of the node's rpc-token file&gt;</code></pre>
 <p>The server logs only startup, new tips, reorgs and errors. It never logs addresses, IP addresses or requests.</p>
 <h2 id="monitoring">Monitoring</h2>
 <ul class="ticks">
-  <li><strong><code>/health</code></strong> answers <code>200</code> with a small JSON summary while the server is following its node, and <code>503</code> when it isn’t, for uptime checks and container health checks. It’s public, the status page at <a href="status.html">electuary.xyz</a> reads it, and the metrics address serves it too.</li>
+  <li><strong><code>/health</code></strong> answers <code>200</code> with a small JSON summary while the server is following its node, and <code>503</code> when it isn’t, for uptime checks and container health checks. It’s public, the pulse page at <a href="pulse.html#servers">electuary.xyz</a> reads it, and the metrics address serves it too.</li>
   <li><strong><code>/metrics</code></strong> serves Prometheus metrics: the tip height, mempool size, fee estimates, open streams and the stream limit, requests served and refused, node errors and the start time. It’s off unless you pass <code>--metrics-listen 127.0.0.1:9750</code>, as the systemd unit and Compose file do, and it runs on its own address so it can’t reach the internet through Caddy by accident. Every metric is a total; none says anything about a particular wallet.</li>
 </ul>
 <p>For a quick look, <code>electuary status</code> prints the server’s health and counters:</p>
@@ -245,7 +245,7 @@ Request and error counts are totals since the server started.</code></pre>
   <li><strong>Your Nostr identity.</strong> Add your key as <code>"npub"</code> and a <a href="https://github.com/nostr-protocol/nips/blob/master/05.md">NIP-05</a> address as <code>"nip05"</code>. A check on the pull request confirms that the address points to that key, and the site then shows the address in place of your name.</li>
   <li><strong>A company in between.</strong> If another company decrypts the traffic on its way to you, as Cloudflare’s proxy and tunnels do, name it as <code>"via"</code>, because it sees wallets’ IP addresses, the blocks they fetch and the payments they send. Turn off its bot checks for the server too, since wallets can’t answer them.</li>
 </ul>
-<p>Your server then appears on the <a href="status.html">network status page</a>, which compares it with the others.</p>
+<p>Your server then appears on the <a href="pulse.html#servers">network pulse page</a>, which compares it with the others.</p>
 <!-- guide:end -->
       </article>
     </div>
@@ -258,7 +258,7 @@ Request and error counts are totals since the server started.</code></pre>
     <nav class="footer__links" aria-label="Project">
       <a href="https://github.com/Letdown2491/electuary">Source code</a>
       <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
-      <a href="status.html">Network status</a>
+      <a href="pulse.html">Network pulse</a>
       <a href="showcase.html">Showcase</a>
       <a href="build.html">Build on it</a>
       <a href="./#how">How it works</a>
@@ -268,7 +268,7 @@ Request and error counts are totals since the server started.</code></pre>
       <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
       <a href="https://scruple.money/">Scruple</a>
     </nav>
-    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the pulse page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
   </div>
 </footer>
 <script src="site.js" defer></script>

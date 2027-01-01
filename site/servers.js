@@ -191,7 +191,7 @@
   }
 
   async function run(board) {
-    const verdict = document.querySelector('[data-verdict]');
+    const verdict = document.querySelector('[data-servers-verdict]');
     const stamp = document.querySelector('[data-updated]');
     const body = board.querySelector('tbody');
     const servers = await loadServers();
@@ -227,7 +227,7 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
   }
 
-  // Shared with blocks.js.
-  window.ElectuaryStatus = { loadServers, label, who, parseStatus, varint, take, get, base, fmt, el, MAINNET_GENESIS };
+  // Shared with chain.js and pulse.js.
+  window.ElectuaryServers = { loadServers, label, who, parseStatus, varint, take, get, base, fmt, el, MAINNET_GENESIS };
   document.querySelectorAll('[data-board]').forEach(run);
 })();

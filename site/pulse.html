@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: wss:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network pulse: Electuary</title>
+<meta name="description" content="Live charts of the Scruple network, and a check of every public Electuary server, drawn in your browser.">
+<meta name="referrer" content="no-referrer">
+<link rel="canonical" href="https://electuary.xyz/pulse.html">
+<meta name="theme-color" content="#13110c">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Electuary">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Network pulse: Electuary">
+<meta property="og:description" content="Live charts of the Scruple network, and a check of every public Electuary server, drawn in your browser.">
+<meta property="og:url" content="https://electuary.xyz/pulse.html">
+<meta property="og:image" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:secure_url" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Network pulse: Electuary">
+<meta name="twitter:description" content="Live charts of the Scruple network, and a check of every public Electuary server, drawn in your browser.">
+<meta name="twitter:image" content="https://electuary.xyz/img/share.jpg">
+<meta name="twitter:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/chivo-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="slab">
+  <div class="container slab__row">
+    <a class="wordmark" href="./" aria-label="Electuary home">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" fill="none" stroke="currentColor" stroke-width="3"/><path fill="currentColor" d="M8 8h16v3.5H8zM8 14.25h9v3.5H8zM8 20.5h16V24H8z"/><path class="mark__hit" d="M19.75 14.25h4.25v3.5h-4.25z"/></svg>
+      <span>electuary</span>
+    </a>
+    <nav class="slab__nav" aria-label="Main">
+      <a href="showcase.html">Showcase</a>
+      <a href="build.html">Build</a>
+      <a href="run-a-server.html">Run a server</a>
+      <a href="pulse.html" aria-current="page">Pulse</a>
+      <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Main, small screens">
+        <a href="showcase.html">Showcase</a>
+        <a href="build.html">Build</a>
+        <a href="run-a-server.html">Run a server</a>
+        <a href="pulse.html" aria-current="page">Pulse</a>
+        <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+      </nav>
+    </details>
+  </div>
+</header>
+
+<main id="main" class="dash pulse" data-pulse>
+  <section class="container pulse__top">
+    <div>
+      <h1 data-title>Network pulse</h1>
+      <p class="verdict dash__verdict" data-verdict aria-live="polite">Connecting to a server</p>
+      <p class="verdict dash__verdict" data-servers-verdict aria-live="polite" hidden></p>
+      <noscript><p class="board-note">The pulse needs JavaScript, which reads the chain from a public server.</p></noscript>
+    </div>
+    <div class="pulse__tip">
+      <p class="pulse__label">Latest block, <span data-age>loading</span></p>
+      <p class="pulse__height" data-height>…</p>
+    </div>
+  </section>
+
+  <section class="container" aria-label="The last day in figures">
+    <dl class="figures">
+      <div><dt>Average block time</dt><dd class="figures__value" data-average>…</dd><dd>Over the last 288 blocks. The target is 5m 00s.</dd></div>
+      <div><dt>Mining power</dt><dd class="figures__value" data-hashrate>…</dd><dd>Estimated from the difficulty.</dd></div>
+      <div><dt>Blocks with payments</dt><dd class="figures__value" data-paying>…</dd><dd data-paying-note></dd></div>
+      <div><dt>Waiting to confirm</dt><dd class="figures__value" data-waiting>…</dd><dd data-fee></dd></div>
+    </dl>
+  </section>
+
+  <section class="band" aria-labelledby="recent-head">
+    <div class="container">
+      <div class="board-head">
+        <h2 id="recent-head">The last 60 blocks</h2>
+        <p class="chip" data-state="connecting">Connecting</p>
+      </div>
+      <p class="plot-read" data-recent aria-live="polite"></p>
+      <figure class="plot-box">
+        <figcaption><span>Minutes since the block before</span><span class="plot-box__note">Dashed line: the 5-minute target</span></figcaption>
+        <div class="plot " data-gaps tabindex="0" role="group" aria-label="Minutes between blocks, for the last 60. Use the left and right arrow keys to read each block.">
+          <div class="plot__grid" aria-hidden="true"></div>
+          <div class="plot__mark" hidden></div>
+          <div class="plot__bars" aria-hidden="true"></div>
+          <div class="plot__target" data-target aria-hidden="true"></div>
+        </div>
+        <p class="plot__ends" aria-hidden="true"><span data-gaps-from></span><span data-gaps-to></span></p>
+      </figure>
+      <figure class="plot-box">
+        <figcaption><span>Addresses in each block</span><span class="plot-box__note">Paid or spending, the miner’s included</span></figcaption>
+        <div class="plot plot--short" data-addresses tabindex="0" role="group" aria-label="Addresses in each of the last 60 blocks. Use the left and right arrow keys to read each block.">
+          <div class="plot__grid" aria-hidden="true"></div>
+          <div class="plot__mark" hidden></div>
+          <div class="plot__bars" aria-hidden="true"></div>
+        </div>
+        <p class="plot__ends" aria-hidden="true"><span data-addresses-from></span><span data-addresses-to></span></p>
+      </figure>
+    </div>
+  </section>
+
+  <section class="container section pulse__pair">
+    <div>
+      <h2 id="power-head">Mining power</h2>
+      <p class="plot-read" data-power-at aria-live="polite"></p>
+      <figure class="plot-box">
+        <figcaption><span>Estimated, in <span data-power-unit>MH/s</span></span><span class="plot-box__note">The last 576 blocks, about two days</span></figcaption>
+        <div class="plot plot--tall" data-power tabindex="0" role="group" aria-label="Estimated mining power over the last two days. Use the left and right arrow keys to read each block.">
+          <div class="plot__grid" aria-hidden="true"></div>
+          <div class="plot__mark" hidden></div>
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polygon class="plot__area" data-power-area points=""/><polyline class="plot__line" data-power-line points=""/></svg>
+        </div>
+        <p class="plot__ends" aria-hidden="true"><span data-power-from></span><span data-power-to></span></p>
+      </figure>
+    </div>
+    <div>
+      <h2 id="blocks-head">Latest blocks</h2>
+      <table class="board pulse__blocks">
+        <caption class="visually-hidden">The six most recent Scruple blocks, newest first</caption>
+        <thead><tr><th scope="col">Block</th><th scope="col">Found</th><th scope="col" class="num">Gap</th><th scope="col" class="num">Addresses</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="board-foot">
+        <p class="verdict" data-alerts></p>
+        <p class="board-foot__fees" data-source></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="read-head">
+    <div class="container">
+      <h2 id="read-head">Reading the pulse</h2>
+      <div class="guide">
+        <div><h3>Uneven gaps are normal</h3><p>Finding a block is down to luck. Some arrive seconds apart, and a 25-minute wait comes along most days.</p></div>
+        <div><h3>Counted, not named</h3><p>A block’s filter says how many addresses it holds, not which. This page counts them and looks no further.</p></div>
+        <div><h3>Mining power is an estimate</h3><p>It comes from the difficulty, which follows the last 60 blocks. Real changes take a few hours to show.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="container section" id="servers" aria-labelledby="board-head">
+      <div class="board-head">
+        <h2 id="board-head">Servers</h2>
+        <p>Refreshes every 30 seconds<span class="dash__stamp" data-updated></span></p>
+      </div>
+      <p class="dash__intro">Every public server, checked live the way a wallet would. If one is down or wrong, wallets carry on with the others.</p>
+      <table class="board" data-board="full">
+        <caption class="visually-hidden">Every public Electuary server and its live state</caption>
+        <thead><tr><th scope="col">Server</th><th scope="col">Operator</th><th scope="col">State</th><th scope="col" class="num">Block</th><th scope="col" class="num">Block hash</th><th scope="col" class="num">Version</th><th scope="col" class="num">Answered in</th></tr></thead>
+        <tbody><tr data-empty hidden><td colspan="7">No public servers are listed yet. The first is being set up; if you run one, <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json">add it to the list</a>.</td></tr></tbody>
+      </table>
+      <noscript><p class="board-note">The live table needs JavaScript. The addresses are in <a href="servers.json">servers.json</a>.</p></noscript>
+      <div class="board-foot">
+        <p class="verdict">Run one? <a href="run-a-server.html#get-listed">Add it to the list</a>.</p>
+        <p class="board-foot__fees" data-via hidden>Via: a company the server’s traffic passes through. It can see what the server sees, such as wallets’ IP addresses.</p>
+      </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <p class="footer__statement">Public data, drawn in your browser.</p>
+    <nav class="footer__links" aria-label="Project">
+      <a href="https://github.com/Letdown2491/electuary">Source code</a>
+      <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
+      <a href="pulse.html">Network pulse</a>
+      <a href="showcase.html">Showcase</a>
+      <a href="build.html">Build on it</a>
+      <a href="./#how">How it works</a>
+      <a href="./#faq">Questions</a>
+      <a href="run-a-server.html">Run a server</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
+      <a href="https://scruple.money/">Scruple</a>
+    </nav>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the pulse page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
+  </div>
+</footer>
+<script src="servers.js" defer></script>
+<script src="chain.js" defer></script>
+<script src="pulse.js" defer></script>
+<script src="site.js" defer></script>
+</body>
+</html>

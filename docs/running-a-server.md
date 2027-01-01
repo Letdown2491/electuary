@@ -109,7 +109,7 @@ The server logs only startup, new tips, reorgs and errors. It never logs address
 
 ## Monitoring
 
-- **`/health`** answers `200` with a small JSON summary while the server is following its node, and `503` when it isn't, for uptime checks and container health checks. It's public, the status page at [electuary.xyz](https://electuary.xyz/status.html) reads it, and the metrics address serves it too.
+- **`/health`** answers `200` with a small JSON summary while the server is following its node, and `503` when it isn't, for uptime checks and container health checks. It's public, the pulse page at [electuary.xyz](https://electuary.xyz/pulse.html#servers) reads it, and the metrics address serves it too.
 - **`/metrics`** serves Prometheus metrics: the tip height, mempool size, fee estimates, open streams and the stream limit, requests served and refused, node errors and the start time. It's off unless you pass `--metrics-listen 127.0.0.1:9750`, as the systemd unit and Compose file do, and it runs on its own address so it can't reach the internet through Caddy by accident. Every metric is a total; none says anything about a particular wallet.
 
 For a quick look, `electuary status` prints the server's health and counters:
@@ -177,4 +177,4 @@ The URL must use `https://`. Two more fields may apply:
 - **Your Nostr identity.** Add your key as `"npub"` and a [NIP-05](https://github.com/nostr-protocol/nips/blob/master/05.md) address as `"nip05"`. A check on the pull request confirms that the address points to that key, and the site then shows the address in place of your name.
 - **A company in between.** If another company decrypts the traffic on its way to you, as Cloudflare's proxy and tunnels do, name it as `"via"`, because it sees wallets' IP addresses, the blocks they fetch and the payments they send. Turn off its bot checks for the server too, since wallets can't answer them.
 
-Your server then appears on the [network status page](https://electuary.xyz/status.html), which compares it with the others.
+Your server then appears on the [network pulse page](https://electuary.xyz/pulse.html#servers), which compares it with the others.
