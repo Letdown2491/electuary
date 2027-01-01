@@ -1,31 +1,31 @@
 <!doctype html>
-<html lang="en-GB">
+<html lang="en-US">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Electuary: a private wallet server for Scruple</title>
-<meta name="description" content="A wallet server for Scruple that never asks which coins are yours. Open source, independent, and free to use.">
+<title>Electuary: build on Scruple without running a node</title>
+<meta name="description" content="Build on Scruple without running a node or exposing your users. Open-source servers and libraries for the web, Rust and Android.">
 <meta name="referrer" content="no-referrer">
 <link rel="canonical" href="https://electuary.xyz/">
 <meta name="theme-color" content="#13110c">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Electuary">
-<meta property="og:locale" content="en_GB">
+<meta property="og:locale" content="en_US">
 <meta property="og:title" content="Electuary: your coins are nobody’s business">
-<meta property="og:description" content="A wallet server for Scruple that never asks which coins are yours. Open source, independent, and free to use.">
+<meta property="og:description" content="Build on Scruple without running a node or exposing your users. Open-source servers and libraries for the web, Rust and Android.">
 <meta property="og:url" content="https://electuary.xyz/">
 <meta property="og:image" content="https://electuary.xyz/img/share.jpg">
 <meta property="og:image:secure_url" content="https://electuary.xyz/img/share.jpg">
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<meta property="og:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Electuary: your coins are nobody’s business">
-<meta name="twitter:description" content="A wallet server for Scruple that never asks which coins are yours. Open source, independent, and free to use.">
+<meta name="twitter:description" content="Build on Scruple without running a node or exposing your users. Open-source servers and libraries for the web, Rust and Android.">
 <meta name="twitter:image" content="https://electuary.xyz/img/share.jpg">
-<meta name="twitter:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<meta name="twitter:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/chivo-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -44,18 +44,16 @@
     <nav class="slab__nav" aria-label="Main">
       <a href="showcase.html">Showcase</a>
       <a href="build.html">Build</a>
-      <a href="#run">Run a server</a>
+      <a href="run-a-server.html">Run a server</a>
       <a href="status.html">Status</a>
       <a href="https://github.com/Letdown2491/electuary">GitHub</a>
     </nav>
-    <a class="btn btn--primary slab__cta" href="showcase.html#wallets">Get a wallet</a>
     <details class="menu">
       <summary>Menu</summary>
       <nav aria-label="Main, small screens">
-        <a href="showcase.html#wallets">Get a wallet</a>
         <a href="showcase.html">Showcase</a>
         <a href="build.html">Build</a>
-        <a href="#run">Run a server</a>
+        <a href="run-a-server.html">Run a server</a>
         <a href="status.html">Status</a>
         <a href="https://github.com/Letdown2491/electuary">GitHub</a>
       </nav>
@@ -318,10 +316,10 @@
     <div class="hero__head">
       <h1>Your coins are nobody’s business</h1>
       <div class="hero__side">
-        <p class="lead">A wallet server for Scruple that never asks which coins are yours.</p>
+        <p class="lead">Build on Scruple without running a node or exposing your users.</p>
         <div class="actions">
-          <a class="btn btn--primary" href="#use">Try it</a>
-          <a class="btn" href="#run">Run a server</a>
+          <a class="btn btn--primary" href="build.html">Build on it</a>
+          <a class="btn" id="run" href="run-a-server.html">Run a server</a>
         </div>
       </div>
     </div>
@@ -363,19 +361,19 @@
       <p class="section-intro">Your wallet follows the chain without a node, and never says which coins are yours.</p>
       <ol class="flow">
         <li>
-          <h3>Everyone downloads the same filters</h3>
+          <h3>Filters, not addresses</h3>
           <p>A filter is a compact summary of the addresses in a block. Every wallet fetches the same ones.</p>
         </li>
         <li>
-          <h3>Your device checks them</h3>
-          <p>Your wallet tests each filter against your own addresses. Those never leave your computer.</p>
+          <h3>Checked on your device</h3>
+          <p>Your wallet tests each filter against your own addresses. Those never leave your device.</p>
         </li>
         <li>
-          <h3>Matches hide among decoys</h3>
+          <h3>Decoys hide the matches</h3>
           <p>When a block matches, your wallet downloads it along with a decoy block.</p>
         </li>
         <li>
-          <h3>A second server double-checks</h3>
+          <h3>Answers are compared</h3>
           <p>With two servers, your wallet compares their answers. If they ever differ, it checks the block itself and keeps the right one.</p>
         </li>
       </ol>
@@ -383,268 +381,28 @@
   </section>
 
   <section class="container section" id="use" aria-labelledby="use-head">
-    <div class="use">
-      <div class="use__main">
-        <h2 id="use-head">Try it</h2>
-        <p class="use__intro">Any wallet can use an Electuary server. The quickest way to try it is the reference wallet, a command-line program for Linux and Apple silicon Macs.</p>
-
-        <ol class="steps">
-          <li>
-            <h3>Download and install it</h3>
-            <p class="steps__more">Paste this into a terminal. It downloads the release, checks it against the published checksums (look for <code>OK</code>) and installs the wallet.</p>
-            <div class="platforms" data-platforms>
-              <div class="seg" role="radiogroup" aria-label="Your computer" hidden data-platform-pick>
-                <button type="button" role="radio" aria-checked="true" data-for="linux-x86">Linux, Intel or AMD</button>
-                <button type="button" role="radio" aria-checked="false" data-for="linux-arm">Linux, ARM64</button>
-                <button type="button" role="radio" aria-checked="false" data-for="mac">Mac, Apple silicon</button>
-              </div>
-              <div class="platform" id="pf-linux-x86" data-platform="linux-x86">
-                <h4 class="platform__name">Linux, Intel or AMD</h4>
-                <div class="cmd"><pre><code>curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.6.0/electuary-v0.6.0-x86_64-unknown-linux-gnu.tar.gz &amp;&amp;
-curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.6.0/SHA256SUMS &amp;&amp;
-grep x86_64-unknown-linux-gnu SHA256SUMS | sha256sum -c &amp;&amp;
-tar xzf electuary-v0.6.0-x86_64-unknown-linux-gnu.tar.gz &amp;&amp;
-sudo install electuary-v0.6.0-x86_64-unknown-linux-gnu/electuary-wallet /usr/local/bin/</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
-              </div>
-              <div class="platform" id="pf-linux-arm" data-platform="linux-arm">
-                <h4 class="platform__name">Linux, ARM64</h4>
-                <div class="cmd"><pre><code>curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.6.0/electuary-v0.6.0-aarch64-unknown-linux-gnu.tar.gz &amp;&amp;
-curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.6.0/SHA256SUMS &amp;&amp;
-grep aarch64-unknown-linux-gnu SHA256SUMS | sha256sum -c &amp;&amp;
-tar xzf electuary-v0.6.0-aarch64-unknown-linux-gnu.tar.gz &amp;&amp;
-sudo install electuary-v0.6.0-aarch64-unknown-linux-gnu/electuary-wallet /usr/local/bin/</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
-              </div>
-              <div class="platform" id="pf-mac" data-platform="mac">
-                <h4 class="platform__name">Mac, Apple silicon</h4>
-                <div class="cmd"><pre><code>curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.6.0/electuary-v0.6.0-aarch64-apple-darwin.tar.gz &amp;&amp;
-curl -fLO https://github.com/Letdown2491/electuary/releases/download/v0.6.0/SHA256SUMS &amp;&amp;
-grep aarch64-apple-darwin SHA256SUMS | shasum -a 256 -c &amp;&amp;
-tar xzf electuary-v0.6.0-aarch64-apple-darwin.tar.gz &amp;&amp;
-sudo mkdir -p /usr/local/bin &amp;&amp;
-sudo install electuary-v0.6.0-aarch64-apple-darwin/electuary-wallet /usr/local/bin/</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
-              </div>
-            </div>
-            <p class="steps__more">Linux needs glibc 2.35 or newer, as in Ubuntu 22.04 and Debian 12. There’s no Intel Mac download yet, but with <a href="https://rustup.rs/">Rust</a> installed, <code>cargo install electuary-wallet</code> builds it from source.</p>
-          </li>
-          <li>
-            <h3>Pick your servers</h3>
-            <p class="steps__more">One is enough to start. We recommend two, run by different people, so your wallet can compare their answers.</p>
-            <fieldset class="picker" data-picker>
-              <legend class="visually-hidden">Public servers</legend>
-              <p class="picker__note" data-one hidden>Only one server is listed so far, which is fine to start with. When a second joins, give your wallet both, as in <code>electuary-wallet servers --set https://first.example --set https://second.example</code>, and it will compare the two.</p>
-              <p class="picker__empty" data-empty hidden>No public servers are listed yet. The first is being set up. If you run your own, put its address in the command below.</p>
-              <p class="picker__live" data-live hidden>To see which are online right now, check the <a href="status.html">network status</a>.</p>
-            </fieldset>
-            <noscript><p class="steps__more">The list needs JavaScript. The addresses are in <a href="servers.json">servers.json</a>.</p></noscript>
-          </li>
-          <li>
-            <h3>Create a new wallet</h3>
-            <div class="caution">
-              <p><strong>Start fresh, with a small amount.</strong> Electuary hasn’t been audited yet, so don’t type in the recovery phrase that guards your savings.</p>
-            </div>
-            <div class="cmd">
-              <pre><code data-command>electuary-wallet create --server https://first.example --server https://second.example</code></pre>
-              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
-            </div>
-            <p class="steps__more">It shows a 24-word recovery phrase and a birthday block; write both down. Then it asks you to choose a password for the wallet file, twice, and syncs. After that, <code>electuary-wallet receive</code> gives you an address to send a little to.</p>
-          </li>
-          <li>
-            <h3>Check your balance</h3>
-            <div class="cmd"><pre><code>electuary-wallet balance</code></pre><button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button></div>
-            <p class="steps__more">The <a href="https://github.com/Letdown2491/electuary#readme">project page</a> covers sending, history, live updates and multisig vaults.</p>
-          </li>
-        </ol>
-      </div>
-
-      <aside class="use__aside" aria-label="Other ways in">
-        <figure class="term" data-term>
-          <figcaption class="term__bar">An example session</figcaption>
-<pre class="term__body"><code><span class="term__cmd">electuary-wallet balance</span>
-<span class="term__out">checking servers...
-downloading 6 blocks (matches plus decoys)...
-synced to block 2214 (3 matching blocks, 3 decoys, 2 new transactions, 0 unconfirmed)
-spendable: 1.5 XSL</span>
-<span class="term__cmd">electuary-wallet send xsl1p7k…q4m 0.25</span>
-<span class="term__out">Send 0.25 XSL to xsl1p7k…q4m
-Fee 0.00000344 XSL (344 bytes), change 1.24999656 XSL
-Send it? [y/N] y
-sent: txid 9f3a…c21e (accepted by https://node1.electuary.xyz)</span></code></pre>
-        </figure>
-        <div class="aside-card aside-card--lit">
-          <h3>Not using a terminal?</h3>
-          <p>Try <a href="showcase.html#wallets">Garner Wallet</a>, a small wallet built on Electuary, for Android and for Chrome and Firefox. It isn’t audited either, so start with a small amount.</p>
-        </div>
-        <div class="aside-card">
-          <h3>Building something?</h3>
-          <p>Wallets, checkouts, alerts and dashboards can all use Electuary servers, and the client library does the hard parts. <a href="build.html">See what you can build</a>.</p>
-        </div>
-      </aside>
+    <h2 id="use-head">Built on Electuary</h2>
+    <div class="doors">
+      <a class="door" href="showcase.html#garner">
+        <h3>Garner Wallet</h3>
+        <p>For Android, Chrome and Firefox.</p>
+        <span class="door__go" aria-hidden="true">Get Garner →</span>
+      </a>
+      <a class="door" href="showcase.html#scrapper">
+        <h3>Scrapper Wallet</h3>
+        <p>Tipping in your browser, by mptfire.</p>
+        <span class="door__go" aria-hidden="true">See Scrapper →</span>
+      </a>
+      <a class="door" href="donation-widget.html">
+        <h3>Donation widget</h3>
+        <p>Take donations on any website.</p>
+        <span class="door__go" aria-hidden="true">Make yours →</span>
+      </a>
     </div>
   </section>
 
-  <section class="band" id="run" aria-labelledby="run-head">
-    <div class="container run">
-      <div class="run__text">
-        <h2 id="run-head">Run a server</h2>
-        <p>Each new operator gives wallets another server to compare against. A server holds no coins, no keys and no one’s addresses, and a small VPS is enough.</p>
-        <dl class="needs">
-          <div><dt>Processor</dt><dd>2 vCPUs</dd></div>
-          <div><dt>Memory</dt><dd>2 GB</dd></div>
-          <div><dt>Disk</dt><dd>40 GB SSD</dd></div>
-          <div class="needs__wide"><dt>Also needs</dt><dd>A full Scruple node, not pruned, and a domain name</dd></div>
-        </dl>
-        <p class="run__list">Once it’s running, add it to the list with a pull request that adds its <code>https://</code> address and your name or handle to <code>site/servers.json</code>.</p>
-        <div class="actions"><a class="btn btn--light" href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">Read the server guide</a></div>
-      </div>
-      <figure class="photo rack-figure">
-        <svg class="rack" viewBox="0 0 400 500" role="img" aria-label="A server rack holding a Caddy proxy, an Electuary server and a Scruple node, the setup the server guide describes.">
-        <rect class="rack__frame" x="40" y="16" width="320" height="468"/>
-        <rect class="rack__rail" x="52" y="28" width="14" height="444"/>
-        <rect class="rack__hole" x="56" y="36" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="54" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="72" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="90" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="108" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="126" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="144" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="162" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="180" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="198" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="216" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="234" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="252" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="270" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="288" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="306" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="324" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="342" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="360" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="378" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="396" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="414" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="432" width="6" height="6"/>
-        <rect class="rack__hole" x="56" y="450" width="6" height="6"/>
-        <rect class="rack__rail" x="334" y="28" width="14" height="444"/>
-        <rect class="rack__hole" x="338" y="36" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="54" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="72" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="90" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="108" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="126" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="144" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="162" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="180" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="198" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="216" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="234" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="252" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="270" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="288" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="306" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="324" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="342" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="360" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="378" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="396" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="414" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="432" width="6" height="6"/>
-        <rect class="rack__hole" x="338" y="450" width="6" height="6"/>
-        <rect class="rack__unit" x="76" y="36" width="248" height="36"/>
-        <rect class="rack__vent" x="92" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="104" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="116" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="128" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="140" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="152" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="164" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="176" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="188" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="200" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="212" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="224" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="236" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="248" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="260" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="272" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="284" y="46" width="4" height="16"/>
-        <rect class="rack__vent" x="296" y="46" width="4" height="16"/>
-        <rect class="rack__unit" x="76" y="76" width="248" height="36"/>
-        <text class="rack__label" x="90" y="99">caddy</text>
-        <text class="rack__port rack__port--end" x="294" y="99">:443</text>
-        <rect class="led led--a" x="302" y="90" width="8" height="8"/>
-        <rect class="rack__unit rack__unit--lit" x="76" y="116" width="248" height="76"/>
-        <text class="rack__label rack__label--lit" x="90" y="142">electuary</text>
-        <text class="rack__port" x="90" y="166">filters and blocks</text>
-        <rect class="led led--b" x="302" y="132" width="8" height="8"/>
-        <rect class="led led--c" x="286" y="132" width="8" height="8"/>
-        <rect class="led led--block" x="302" y="172" width="8" height="8"/>
-        <rect class="rack__unit" x="76" y="196" width="248" height="76"/>
-        <text class="rack__label" x="90" y="222">scruple node</text>
-        <text class="rack__port" x="90" y="246">p2p :18333</text>
-        <rect class="led led--a2" x="302" y="212" width="8" height="8"/>
-        <rect class="led led--c2" x="286" y="212" width="8" height="8"/>
-        <rect class="rack__unit" x="76" y="276" width="248" height="76"/>
-        <rect class="rack__bay" x="90" y="288" width="30" height="52"/>
-        <rect class="led led--disk led--d0" x="101" y="326" width="8" height="8"/>
-        <rect class="rack__bay" x="128" y="288" width="30" height="52"/>
-        <rect class="led led--disk led--d1" x="139" y="326" width="8" height="8"/>
-        <rect class="rack__bay" x="166" y="288" width="30" height="52"/>
-        <rect class="led led--disk led--d2" x="177" y="326" width="8" height="8"/>
-        <rect class="rack__bay" x="204" y="288" width="30" height="52"/>
-        <rect class="led led--disk led--d0" x="215" y="326" width="8" height="8"/>
-        <rect class="rack__bay" x="242" y="288" width="30" height="52"/>
-        <rect class="led led--disk led--d1" x="253" y="326" width="8" height="8"/>
-        <rect class="rack__bay" x="280" y="288" width="30" height="52"/>
-        <rect class="led led--disk led--d2" x="291" y="326" width="8" height="8"/>
-        <rect class="rack__unit" x="76" y="356" width="248" height="36"/>
-        <rect class="rack__vent" x="92" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="104" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="116" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="128" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="140" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="152" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="164" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="176" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="188" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="200" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="212" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="224" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="236" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="248" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="260" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="272" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="284" y="366" width="4" height="16"/>
-        <rect class="rack__vent" x="296" y="366" width="4" height="16"/>
-        <rect class="rack__unit" x="76" y="396" width="248" height="36"/>
-        <text class="rack__label" x="90" y="419">power</text>
-        <rect class="led led--on" x="302" y="410" width="8" height="8"/>
-        <rect class="led led--on" x="286" y="410" width="8" height="8"/>
-        <rect class="rack__unit" x="76" y="436" width="248" height="36"/>
-        <rect class="rack__vent" x="92" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="104" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="116" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="128" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="140" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="152" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="164" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="176" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="188" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="200" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="212" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="224" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="236" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="248" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="260" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="272" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="284" y="446" width="4" height="16"/>
-        <rect class="rack__vent" x="296" y="446" width="4" height="16"/>
-        </svg>
-      </figure>
-    </div>
-  </section>
-
-  <section class="container section" id="faq" aria-labelledby="faq-head">
-    <div class="faq">
+  <section class="band" id="faq" aria-labelledby="faq-head">
+    <div class="container faq">
       <div class="faq__head">
         <h2 id="faq-head">Questions</h2>
         <p>Something else? <a href="https://github.com/Letdown2491/electuary/issues">Ask on GitHub</a>.</p>
@@ -652,35 +410,35 @@ sent: txid 9f3a…c21e (accepted by https://node1.electuary.xyz)</span></code></
       <div class="faq__list">
         <details>
           <summary>Is Electuary part of Scruple?</summary>
-          <p>No. It’s an independent, open-source project built on Scruple’s public protocol. The Scruple developers don’t make or run it.</p>
+          <p>No. Scruple (XSL) is open-source digital cash, and Electuary is an independent project built on Scruple’s public protocol. The Scruple developers don’t make or run it.</p>
         </details>
         <details>
           <summary>Which wallets work with it?</summary>
-          <p><a href="showcase.html#wallets">Garner Wallet</a> on Android and in Chrome and Firefox, and the reference wallet for the command line. Any other wallet can add support by speaking Electuary’s open protocol, and the client library does most of the work. <a href="build.html">Here’s how</a>.</p>
+          <p><a href="showcase.html#garner">Garner Wallet</a> on Android, Chrome and Firefox, <a href="showcase.html#scrapper">Scrapper Wallet</a> in browsers, and a command-line wallet. Developers can <a href="build.html">add support to any other wallet</a>.</p>
         </details>
         <details>
-          <summary>What else can the command-line wallet do?</summary>
-          <p>It shows payments the moment they’re sent, before they confirm. It can raise the fee on a payment that’s stuck, and it warns you if someone tries to spend the same coins twice. It also makes and joins multisig vaults, where several people approve each payment, together with Scruple’s own wallets.</p>
+          <summary>Is there a command-line wallet?</summary>
+          <p>Yes, for Linux and Macs: <a href="https://github.com/Letdown2491/electuary/blob/main/crates/electuary-wallet/README.md">how to install it</a>. It can also raise the fee on a stuck payment, warn you about double spends, and share multisig vaults with Scruple’s own wallets.</p>
         </details>
         <details>
           <summary>Can a server take my coins?</summary>
-          <p>No. Your keys stay on your device and your wallet signs payments itself. The worst a faulty or dishonest server can do is give wrong answers about the chain, which a second server catches, or stop answering. It could also show a payment to you that hasn’t confirmed, which is why your wallet marks payments unconfirmed until they’re in a block.</p>
+          <p>No. Your keys never leave your device, and your wallet signs payments itself. A dishonest server could give wrong answers, which is why wallets compare two, or show you a payment that never confirms, which is why wallets mark payments unconfirmed until they’re in a block.</p>
         </details>
         <details>
           <summary>What can a server still see?</summary>
-          <p>Your IP address, as any website can; when your wallet downloads blocks, though not which of each pair is real; and the payments you send through it, because it passes them on to the network. If that matters to you, connect through a VPN.</p>
+          <p>Your IP address, when your wallet downloads blocks (but not which ones are decoys), and the payments you send through it. To hide your IP address, use a VPN.</p>
         </details>
         <details>
           <summary>Does it cost anything?</summary>
-          <p>No. The software is free under the MIT license, and the public servers listed here don’t charge.</p>
+          <p>No. The software is free under the MIT license, and the <a href="status.html">public servers</a> don’t charge.</p>
         </details>
         <details>
           <summary>Does it work on my phone?</summary>
-          <p>On Android, yes. <a href="https://github.com/Letdown2491/garner-wallet">Garner Wallet</a> is built on Electuary, and runs on Android 8.0 or newer with a 64-bit ARM processor, which most phones have. There’s no iPhone wallet yet.</p>
+          <p>On Android, yes: <a href="showcase.html#garner">Garner Wallet</a> runs on Android 8.0 or newer with a 64-bit ARM processor, which most phones have. There’s no iPhone wallet yet.</p>
         </details>
         <details>
           <summary>What does “not audited” mean?</summary>
-          <p>No independent security firm has reviewed the code yet. It’s tested, and security problems can be reported <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">privately</a>, but keep the amounts small for now.</p>
+          <p>No independent security firm has reviewed the code yet, so keep the amounts small for now.</p>
         </details>
       </div>
     </div>
@@ -698,7 +456,7 @@ sent: txid 9f3a…c21e (accepted by https://node1.electuary.xyz)</span></code></
       <a href="build.html">Build on it</a>
       <a href="#how">How it works</a>
       <a href="#faq">Questions</a>
-      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">Server guide</a>
+      <a href="run-a-server.html">Run a server</a>
       <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol</a>
       <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
       <a href="https://scruple.money/">Scruple</a>
@@ -706,7 +464,6 @@ sent: txid 9f3a…c21e (accepted by https://node1.electuary.xyz)</span></code></
     <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
   </div>
 </footer>
-<script src="status.js" defer></script>
 <script src="site.js" defer></script>
 </body>
 </html>

@@ -104,8 +104,8 @@ test("the website serves this exact widget, with the integrity hash its snippets
   const published = readFileSync(new URL(`../../site/widget/${version}/scruple-donate.js`, import.meta.url), "utf8");
   assert.equal(published, source, `site/widget/${version}/scruple-donate.js differs from widget/scruple-donate.js`);
   assert.match(source, new RegExp(`^/\\*! scruple-donate ${version.replace(/\./g, "\\.")} `));
-  const maker = readFileSync(new URL("../../site/showcase.js", import.meta.url), "utf8");
+  const maker = readFileSync(new URL("../../site/donation-widget.js", import.meta.url), "utf8");
   const integrity = "sha384-" + createHash("sha384").update(published).digest("base64");
-  assert.ok(maker.includes(`'https://electuary.xyz/widget/${version}/scruple-donate.js'`), "showcase.js names another version");
-  assert.ok(maker.includes(`'${integrity}'`), `showcase.js should have integrity ${integrity}`);
+  assert.ok(maker.includes(`'https://electuary.xyz/widget/${version}/scruple-donate.js'`), "donation-widget.js names another version");
+  assert.ok(maker.includes(`'${integrity}'`), `donation-widget.js should have integrity ${integrity}`);
 });

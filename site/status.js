@@ -175,7 +175,6 @@
     tr.append(el('td', 'board__state is-' + r.state.replace(' ', '-'), stateText[r.state] || r.state));
     tr.append(el('td', 'num board__fig', r.height != null ? fmt(r.height) : ''));
     tr.append(el('td', 'num board__hash', r.blockHash ? r.blockHash.slice(0, 12) : ''));
-    tr.append(el('td', 'num', r.fees ? `${r.fees.minimum} / ${r.fees.normal} / ${r.fees.priority}` : ''));
     tr.append(el('td', 'num', r.version || ''));
     tr.append(el('td', 'num', r.ms != null ? r.ms + ' ms' : ''));
     return tr;
@@ -228,7 +227,7 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
   }
 
-  // Shared with site.js, which lists the same servers in the home page's picker, and blocks.js.
+  // Shared with blocks.js.
   window.ElectuaryStatus = { loadServers, label, who, parseStatus, varint, take, get, base, fmt, el, MAINNET_GENESIS };
   document.querySelectorAll('[data-board]').forEach(run);
 })();

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Donation widget for Scruple</title>
+<meta name="description" content="Put a Scruple donation box on any website with a few lines of HTML. Choose how it looks, see it live, and copy your snippet.">
+<meta name="referrer" content="no-referrer">
+<link rel="canonical" href="https://electuary.xyz/donation-widget.html">
+<meta name="theme-color" content="#13110c">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Electuary">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Donation widget for Scruple">
+<meta property="og:description" content="Put a Scruple donation box on any website with a few lines of HTML. Choose how it looks, see it live, and copy your snippet.">
+<meta property="og:url" content="https://electuary.xyz/donation-widget.html">
+<meta property="og:image" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:secure_url" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Donation widget for Scruple">
+<meta name="twitter:description" content="Put a Scruple donation box on any website with a few lines of HTML. Choose how it looks, see it live, and copy your snippet.">
+<meta name="twitter:image" content="https://electuary.xyz/img/share.jpg">
+<meta name="twitter:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/chivo-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="widget/0.1.0/scruple-donate.js" defer></script>
+<script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="slab">
+  <div class="container slab__row">
+    <a class="wordmark" href="./" aria-label="Electuary home">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" fill="none" stroke="currentColor" stroke-width="3"/><path fill="currentColor" d="M8 8h16v3.5H8zM8 14.25h9v3.5H8zM8 20.5h16V24H8z"/><path class="mark__hit" d="M19.75 14.25h4.25v3.5h-4.25z"/></svg>
+      <span>electuary</span>
+    </a>
+    <nav class="slab__nav" aria-label="Main">
+      <a href="showcase.html" aria-current="true">Showcase</a>
+      <a href="build.html">Build</a>
+      <a href="run-a-server.html">Run a server</a>
+      <a href="status.html">Status</a>
+      <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Main, small screens">
+        <a href="showcase.html" aria-current="true">Showcase</a>
+        <a href="build.html">Build</a>
+        <a href="run-a-server.html">Run a server</a>
+        <a href="status.html">Status</a>
+        <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+      </nav>
+    </details>
+  </div>
+</header>
+
+<main id="main">
+  <section class="container status-hero">
+    <div>
+      <h1>Donation widget</h1>
+      <p class="lead">A few lines of HTML put a Scruple donation box on any website, with nothing to install. Fill in the form to customize it and make it yours.</p>
+    </div>
+  </section>
+
+  <section class="band" aria-label="Make your widget">
+    <div class="container">
+      <h2 class="visually-hidden">Make your widget</h2>
+      <div class="maker" data-maker>
+        <form class="maker__form" data-maker-form>
+          <div class="field">
+            <label for="m-address">Your address</label>
+            <input id="m-address" name="address" type="text" placeholder="xsl1…" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="m-address-help">
+            <p class="field__help" id="m-address-help">Use a separate address for donations, since every payment to it counts toward the total.</p>
+            <label class="check"><input type="checkbox" name="showaddress"> Show the address in the widget</label>
+          </div>
+          <div class="field">
+            <label for="m-label">Heading</label>
+            <input id="m-label" name="label" type="text" maxlength="80" placeholder="Donate with Scruple">
+          </div>
+          <div class="field-pair">
+            <div class="field">
+              <label for="m-goal">Goal <span>optional</span></label>
+              <input id="m-goal" name="goal" type="text" inputmode="decimal" placeholder="1000" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="m-amounts">Suggested amounts <span>optional</span></label>
+              <input id="m-amounts" name="amounts" type="text" inputmode="decimal" value="0.01, 0.1, 1" placeholder="0.01, 0.1, 1" autocomplete="off">
+            </div>
+          </div>
+          <div class="choice-row">
+            <fieldset class="choice" data-tally disabled aria-describedby="m-tally-help">
+              <legend>Goal progress counted by</legend>
+              <label><input type="radio" name="tally" value="ours" checked> electuary.xyz</label>
+              <label><input type="radio" name="tally" value="own"> Your own server</label>
+              <p class="field__help choice__help" id="m-tally-help">Set a goal to show progress toward it.</p>
+            </fieldset>
+            <fieldset class="choice">
+              <legend>Amounts in</legend>
+              <label><input type="radio" name="unit" value="xsl" checked> XSL</label>
+              <label><input type="radio" name="unit" value="grains"> Grains</label>
+            </fieldset>
+          </div>
+          <div class="field" data-own-server hidden>
+            <label for="m-server">Your tally server</label>
+            <input id="m-server" name="server" type="url" placeholder="https://tally.example.org" autocomplete="off" spellcheck="false" aria-describedby="m-server-help">
+            <p class="field__help" id="m-server-help">The address your tally server answers on, without /v1/tally.</p>
+          </div>
+          <div class="choice-row">
+            <fieldset class="choice">
+              <legend>Layout</legend>
+              <label><input type="radio" name="layout" value="card" checked> Card</label>
+              <label><input type="radio" name="layout" value="compact"> Compact</label>
+              <label><input type="radio" name="layout" value="button"> Button</label>
+            </fieldset>
+            <fieldset class="choice">
+              <legend>Theme</legend>
+              <label><input type="radio" name="theme" value="auto" checked> System (auto)</label>
+              <label><input type="radio" name="theme" value="light"> Light</label>
+              <label><input type="radio" name="theme" value="dark"> Dark</label>
+            </fieldset>
+          </div>
+          <a class="btn maker__peek" href="#preview">See the preview</a>
+        </form>
+
+        <div class="maker__out" id="preview">
+          <div class="stage" data-stage aria-label="Preview" role="region">
+            <scruple-donate data-preview address="xsl1p6kz4kcr9msg72lkkxzvhtfzs5uuehrvszcjag9tgl9mced32xqkqrrw5r0" label="Support Electuary" amounts="0.01,0.1,1"></scruple-donate>
+          </div>
+          <p class="stage__note" data-example-note>Until you add your address, the preview shows Electuary’s own. Gifts to it support the project.</p>
+        </div>
+      </div>
+
+      <div class="snippet" aria-labelledby="snippet-head">
+        <div class="snippet__top">
+          <h3 id="snippet-head">Your snippet</h3>
+          <span data-snippet-ready hidden><button class="btn btn--quiet" type="button" data-copy="" data-snippet-both hidden>Copy both</button></span>
+        </div>
+        <p class="snippet__wait" data-snippet-wait>Add your address to get your snippet.</p>
+        <div class="snippet__parts" data-snippet-ready hidden>
+          <div class="snippet__part">
+            <p class="snippet__label"><span aria-hidden="true">1</span> Once, anywhere on your page</p>
+            <div class="cmd">
+              <pre><code data-snippet-script></code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+          </div>
+          <div class="snippet__part">
+            <p class="snippet__label"><span aria-hidden="true">2</span> Where the box should go</p>
+            <div class="cmd">
+              <pre><code data-snippet-box></code></pre>
+              <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="guide guide--four maker__facts">
+        <div><h3>Can’t be redirected</h3><p>The address and QR code come from your page. The tally server only supplies a number, so it couldn’t send donations elsewhere even if it were hacked.</p></div>
+        <div><h3>Works with wallets</h3><p>The QR code and “Open in wallet” use Scruple’s <code>scruple:</code> payment links, which Garner and Scruple’s Android wallet open.</p></div>
+        <div><h3>Fits your site</h3><p>Pick a layout and theme above, or restyle it with CSS variables such as <code class="whole">--donate-accent</code>. It works under strict content security policies.</p></div>
+        <div><h3>Free and open</h3><p>MIT licensed, about 13 KB compressed, and loads nothing else. <a href="https://github.com/Letdown2491/electuary/tree/main/widget">Read the code</a>, host your own copy, or <a href="https://github.com/Letdown2491/electuary/tree/main/crates/electuary-tally">run your own tally server</a>.</p></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <p class="footer__statement">Free to build on, under the MIT license.</p>
+    <nav class="footer__links" aria-label="Project">
+      <a href="https://github.com/Letdown2491/electuary">Source code</a>
+      <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
+      <a href="status.html">Network status</a>
+      <a href="showcase.html">Showcase</a>
+      <a href="build.html">Build on it</a>
+      <a href="./#how">How it works</a>
+      <a href="./#faq">Questions</a>
+      <a href="run-a-server.html">Run a server</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
+      <a href="https://scruple.money/">Scruple</a>
+    </nav>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+<script src="donation-widget.js" defer></script>
+</body>
+</html>

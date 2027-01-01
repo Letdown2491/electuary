@@ -1,4 +1,4 @@
-// The donation widget's maker on the Showcase page: the form sets the preview's attributes and
+// The donation widget's maker, on its own page: the form sets the preview's attributes and
 // writes the snippet to paste. The widget itself checks every value and shows what's wrong.
 (() => {
   'use strict';
@@ -8,7 +8,6 @@
     src: 'https://electuary.xyz/widget/0.1.0/scruple-donate.js',
     integrity: 'sha384-Nr30mYiPwBPUFu/UXkUZfe8X6RPVsVozW+kkM0mfqs9E7aQcx5RUCsWAKfeVU+NO',
   };
-  // From the payment URI SIP's test vectors: a valid address that nobody can spend from.
   // Electuary's own donation address, shown until the visitor adds theirs.
   const EXAMPLE = 'xsl1p6kz4kcr9msg72lkkxzvhtfzs5uuehrvszcjag9tgl9mced32xqkqrrw5r0';
   const EXAMPLE_LABEL = 'Support Electuary';
@@ -25,6 +24,9 @@
   const exampleNote = document.querySelector('[data-example-note]');
   const ownServer = document.querySelector('[data-own-server]');
   const serverHelp = document.getElementById('m-server-help');
+
+  const addressHelp = document.getElementById('m-address-help');
+  const ADDRESS_HELP = addressHelp.textContent;
 
   const value = (name) => form.elements[name].value.trim();
 
@@ -157,7 +159,12 @@
     ready.forEach((el) => { el.hidden = !ok; });
     wait.hidden = Boolean(ok);
     wait.textContent = !s.address ? 'Add your address to get your snippet.' : needsServer ? (serverProblem ? 'Fix your tally server’s address to get your snippet.' : 'Add your tally server’s address to get your snippet.') : 'Fix the problem the preview shows to get your snippet.';
-    form.elements.address.setAttribute('aria-invalid', String(Boolean(s.address && problem && /address/i.test(problem.textContent))));
+    // The widget explains a bad address in the preview, which is off screen on a phone, so the
+    // form says it beside the field too.
+    const addressProblem = s.address && problem && /address/i.test(problem.textContent) ? problem.lastChild.textContent : '';
+    form.elements.address.setAttribute('aria-invalid', String(Boolean(addressProblem)));
+    addressHelp.textContent = addressProblem || ADDRESS_HELP;
+    addressHelp.classList.toggle('is-error', Boolean(addressProblem));
     if (!ok) return;
 
     const parts = [['address', s.address]];

@@ -1,5 +1,5 @@
 // The site's small interactive parts. Everything here is an enhancement: without JavaScript the
-// menu still opens, every platform's install commands show, and the logs and commands are static.
+// menu still opens, and the logs and commands are static.
 (() => {
   'use strict';
 
@@ -25,6 +25,58 @@
     open();
     window.addEventListener('hashchange', open);
     platforms.addEventListener('change', (e) => history.replaceState(null, '', '#' + e.target.value));
+  }
+
+  // Build page: color the examples' strings, comments and keywords. Only the look changes, so
+  // copying still gives the plain text.
+  document.querySelectorAll('[data-stack] pre code').forEach((code) => {
+    const text = code.textContent;
+    const token = /(\/\/[^\n]*)|("[^"\n]*")|\b(import|from|await|async|const|let|mut|val|if|pub|trait|fn|new|npm|cargo)\b/g;
+    const out = document.createDocumentFragment();
+    let at = 0;
+    for (const m of text.matchAll(token)) {
+      const span = document.createElement('span');
+      span.className = m[1] ? 'tok-c' : m[2] ? 'tok-s' : 'tok-k';
+      span.textContent = m[0];
+      out.append(text.slice(at, m.index), span);
+      at = m.index + m[0].length;
+    }
+    out.append(text.slice(at));
+    code.replaceChildren(out);
+  });
+
+  // Server guide: the visitor's domain goes into every command, and the contents show which
+  // section is on screen. The domain is never sent or saved.
+  const domain = document.querySelector('[data-domain]');
+  if (domain) {
+    const EXAMPLE = 'electuary.example.com';
+    const input = domain.querySelector('input');
+    const help = domain.querySelector('.field__help');
+    const hint = help.textContent;
+    const spots = [...document.querySelectorAll('.doc__body code')].filter((c) => c.textContent.includes(EXAMPLE)).map((c) => [c, c.textContent]);
+    const name = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
+    domain.hidden = false;
+    input.addEventListener('input', () => {
+      const typed = input.value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '');
+      const ok = name.test(typed);
+      const wrong = Boolean(typed) && !ok;
+      input.setAttribute('aria-invalid', String(wrong));
+      help.classList.toggle('is-error', wrong);
+      help.textContent = wrong ? 'Enter a whole domain, such as electuary.example.com.' : hint;
+      spots.forEach(([code, text]) => { code.textContent = text.replaceAll(EXAMPLE, ok ? typed : EXAMPLE); });
+    });
+
+    const links = [...document.querySelectorAll('.doc__contents a')];
+    const heads = links.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1))));
+    let queued = false;
+    const mark = () => {
+      queued = false;
+      let now = heads.findLastIndex((h) => h.getBoundingClientRect().top < innerHeight * 0.3);
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) now = heads.length - 1;
+      links.forEach((a, i) => { if (i === now) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
+    };
+    window.addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(mark); } }, { passive: true });
+    mark();
   }
 
   // Copy buttons copy the command beside them, and say so to screen readers.
@@ -54,37 +106,6 @@
     });
   }
 
-  // Install commands: one platform at a time, guessed from the browser, switchable.
-  const pick = document.querySelector('[data-platform-pick]');
-  if (pick) {
-    const choices = [...pick.querySelectorAll('[data-for]')];
-    const blocks = [...document.querySelectorAll('[data-platform]')];
-    const show = (key, focus) => {
-      choices.forEach((c) => {
-        const on = c.dataset.for === key;
-        c.setAttribute('aria-checked', String(on));
-        c.tabIndex = on ? 0 : -1;
-        if (on && focus) c.focus();
-      });
-      blocks.forEach((b) => { b.hidden = b.dataset.platform !== key; });
-    };
-    const ua = navigator.userAgent;
-    const guess = /Mac/.test(ua) ? 'mac' : /aarch64|arm64/i.test(ua) ? 'linux-arm' : 'linux-x86';
-    pick.hidden = false;
-    document.querySelector('[data-platforms]').classList.add('is-picked');
-    show(guess, false);
-    choices.forEach((c, i) => {
-      c.addEventListener('click', () => show(c.dataset.for, false));
-      c.addEventListener('keydown', (e) => {
-        const n = choices.length;
-        const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
-        if (to === undefined) return;
-        e.preventDefault();
-        show(choices[(to + n) % n].dataset.for, true);
-      });
-    });
-  }
-
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const watchable = !still && 'IntersectionObserver' in window;
 
@@ -100,7 +121,6 @@
     new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen) go(); else stop(); }).observe(el);
     document.addEventListener('visibilitychange', () => (document.hidden ? stop() : go()));
   };
-  const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
   // The hero's filter scan: a cursor sweeps the blocks, checking each filter; the matches and
   // as many decoys are fetched alike, and only the gold dots say which were matches. It starts
@@ -152,42 +172,6 @@
     });
   }
 
-  // The example session types itself out once, when it scrolls into view. Without script, or
-  // with reduced motion, the whole session simply shows.
-  const term = document.querySelector('[data-term] code');
-  if (term && watchable) {
-    const parts = [...term.children].map((el) => ({ cls: el.className, text: el.textContent }));
-    const pre = term.parentElement;
-    pre.style.minHeight = pre.offsetHeight + 'px';
-    pre.setAttribute('aria-hidden', 'true');
-    const full = document.createElement('p');
-    full.className = 'visually-hidden';
-    full.textContent = parts.map((p) => (p.cls === 'term__cmd' ? '$ ' : '') + p.text).join('\n');
-    pre.after(full);
-    term.textContent = '';
-    const caret = document.createElement('span');
-    caret.className = 'term__caret';
-    term.append(caret);
-    const play = async () => {
-      for (const [i, p] of parts.entries()) {
-        const span = document.createElement('span');
-        span.className = p.cls;
-        caret.before(span, '\n');
-        if (p.cls === 'term__cmd') {
-          await sleep(i ? 900 : 400);
-          for (const ch of p.text) { span.textContent += ch; await sleep(38); }
-          await sleep(350);
-        } else {
-          const lines = p.text.split('\n');
-          for (const [j, line] of lines.entries()) { span.textContent += (j ? '\n' : '') + line; await sleep(260); }
-        }
-      }
-      caret.before('');
-    };
-    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { io.disconnect(); play(); } }, { threshold: 0.5 });
-    io.observe(pre);
-  }
-
   // The hero's two logs: the same wallet syncing against each kind of server. New lines run
   // for a few seconds, then stop. Static under reduced motion, and without script.
   const typical = document.querySelector('[data-stream="typical"]');
@@ -228,45 +212,4 @@
     };
     setTimeout(tick, 1200);
   }
-
-  // The server picker fills in the create command. It only lists the servers: checking them
-  // would show every visitor's address to every operator, so live state is on the status page.
-  const code = document.querySelector('[data-command]');
-  const picker = document.querySelector('[data-picker]');
-  const S = window.ElectuaryStatus;
-  if (!code || !picker || !S) return;
-  const placeholders = ['https://first.example', 'https://second.example'];
-  const render = (urls) => {
-    const list = urls.length ? urls : placeholders;
-    code.textContent = 'electuary-wallet create ' + list.map((u) => '--server ' + u).join(' ');
-  };
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-
-  (async () => {
-    const servers = await S.loadServers();
-    if (!servers.length) { picker.querySelector('[data-empty]').hidden = false; return; }
-    const rows = servers.map((server) => {
-      const row = el('label', 'picker__row');
-      const box = el('input'); box.type = 'checkbox'; box.value = server.url.replace(/\/+$/, '');
-      const name = el('span', 'picker__host', S.label(server));
-      if (S.who(server)) name.append(el('span', 'picker__op', S.who(server)));
-      if (server.via) name.append(el('span', 'picker__op', 'via ' + server.via));
-      row.append(box, name);
-      picker.append(row);
-      box.addEventListener('change', () => render([...picker.querySelectorAll('input:checked')].map((b) => b.value)));
-      return { server, box };
-    });
-    // Suggest the first two servers run by different operators, known by npub where given.
-    const id = (s) => s.npub || s.operator;
-    const chosen = [];
-    rows.forEach((row) => {
-      if (chosen.length >= 2) return;
-      if (chosen.some((c) => id(c.server) && id(c.server) === id(row.server))) return;
-      chosen.push(row);
-    });
-    chosen.forEach((row) => { row.box.checked = true; });
-    picker.querySelector('[data-one]').hidden = servers.length !== 1;
-    picker.querySelector('[data-live]').hidden = false;
-    render(chosen.map((row) => row.box.value));
-  })();
 })();

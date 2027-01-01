@@ -116,12 +116,15 @@
   }
 
   function showFees(f) {
-    feeLine.textContent = `Fees now: ${fmt(f.minimum)} / ${fmt(f.normal)} / ${fmt(f.priority)} grains per byte`;
+    const same = f.minimum === f.normal && f.normal === f.priority;
+    feeLine.textContent = same
+      ? `Fee now: ${fmt(f.normal)} ${f.normal === 1 ? 'grain' : 'grains'} per byte`
+      : `Fees now, in grains per byte: ${fmt(f.minimum)} minimum, ${fmt(f.normal)} normal, ${fmt(f.priority)} priority`;
   }
 
   function showWaiting(batches) {
     waitLine.hidden = !batches;
-    if (batches) waitLine.textContent = `Waiting to confirm: ${fmt([...batches.values()].reduce((a, b) => a + b, 0))} trx`;
+    if (batches) waitLine.textContent = `Payments waiting to confirm: ${fmt([...batches.values()].reduce((a, b) => a + b, 0))}`;
   }
 
   function showAges() {

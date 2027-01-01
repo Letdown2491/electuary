@@ -1,10 +1,10 @@
 # Electuary
 
-Electuary is an independent, open-source wallet server for [Scruple](https://github.com/scruple-money/scruple) (XSL), with a client library and a reference command-line wallet. Any wallet, on a phone, in a browser or on a desktop, can use an Electuary server to follow the chain without running a full node, and without telling the server which addresses it owns.
+Electuary lets you build on [Scruple](https://github.com/scruple-money/scruple) (XSL) without running a node or exposing your users. It's an independent, open-source project: a server that anyone can run, client libraries for the web, Rust and Android, and a reference command-line wallet. Wallets and apps use it to follow the chain without telling any server which addresses they own.
 
 > **Status:** an early release, for testing. The server and a command-line wallet work end to end, and protocol v1 is settled, but nobody outside the project has audited the code. Don't trust it with more XSL than you can afford to lose.
 
-The website, [electuary.xyz](https://electuary.xyz/), has install steps, the list of public servers and a [live network status page](https://electuary.xyz/status.html).
+The website, [electuary.xyz](https://electuary.xyz/), has a guide for developers, a guide to running a server and a [live status page for the public servers](https://electuary.xyz/status.html).
 
 ## How it works
 
@@ -25,7 +25,7 @@ Electrum-style servers keep an index of every address and answer questions about
 | `crates/electuary-server` | The `electuary` server, which runs alongside a Scruple node. |
 | `crates/electuary-wallet` | `electuary-wallet`, the reference command-line wallet, built on `electuary-client`. |
 | `crates/electuary-mobile`, `kotlin` | The [Kotlin library](kotlin/README.md) for Android wallets, which wraps `electuary-client`. |
-| `widget` | [`scruple-donate`](widget/README.md), a donation box any website can add with two lines of HTML. Its maker is on the [Showcase page](https://electuary.xyz/showcase.html#donate). |
+| `widget` | [`scruple-donate`](widget/README.md), a donation box any website can add with two lines of HTML. Make yours on the [donation widget page](https://electuary.xyz/donation-widget.html). |
 | `crates/electuary-tally` | [The tally service](crates/electuary-tally/README.md) that counts donations toward the widget's goals, built on `electuary-client`. |
 | `tools/scruple-compat` | Tests `electuary-xsl` against the `scruple` crate and generates the filter test vectors. |
 
@@ -35,7 +35,7 @@ Specifications live in `docs/`. The compact block filter format is in [`docs/fil
 
 ## Trying it out
 
-Prebuilt binaries for Linux and Apple silicon Macs are on the [releases page](https://github.com/Letdown2491/electuary/releases), and [electuary.xyz](https://electuary.xyz/) has copy-paste install steps. On any other platform, install either program from crates.io with a recent stable Rust and a C compiler:
+Prebuilt binaries for Linux and Apple silicon Macs are on the [releases page](https://github.com/Letdown2491/electuary/releases), and the [wallet's README](./crates/electuary-wallet/README.md) has copy-paste install steps. On any other platform, install either program from crates.io with a recent stable Rust and a C compiler:
 
 ```bash
 cargo install electuary-wallet

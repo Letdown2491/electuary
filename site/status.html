@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-GB">
+<html lang="en-US">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: wss:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
@@ -11,7 +11,7 @@
 <meta name="theme-color" content="#13110c">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Electuary">
-<meta property="og:locale" content="en_GB">
+<meta property="og:locale" content="en_US">
 <meta property="og:title" content="Network status: Electuary">
 <meta property="og:description" content="Live status of every public Electuary server, checked against each other from your browser.">
 <meta property="og:url" content="https://electuary.xyz/status.html">
@@ -20,12 +20,12 @@
 <meta property="og:image:type" content="image/jpeg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<meta property="og:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Network status: Electuary">
 <meta name="twitter:description" content="Live status of every public Electuary server, checked against each other from your browser.">
 <meta name="twitter:image" content="https://electuary.xyz/img/share.jpg">
-<meta name="twitter:image:alt" content="Your coins are nobody’s business. Electuary, a private wallet server for Scruple.">
+<meta name="twitter:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/chivo-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -44,18 +44,16 @@
     <nav class="slab__nav" aria-label="Main">
       <a href="showcase.html">Showcase</a>
       <a href="build.html">Build</a>
-      <a href="./#run">Run a server</a>
+      <a href="run-a-server.html">Run a server</a>
       <a href="status.html" aria-current="page">Status</a>
       <a href="https://github.com/Letdown2491/electuary">GitHub</a>
     </nav>
-    <a class="btn btn--primary slab__cta" href="showcase.html#wallets">Get a wallet</a>
     <details class="menu">
       <summary>Menu</summary>
       <nav aria-label="Main, small screens">
-        <a href="showcase.html#wallets">Get a wallet</a>
         <a href="showcase.html">Showcase</a>
         <a href="build.html">Build</a>
-        <a href="./#run">Run a server</a>
+        <a href="run-a-server.html">Run a server</a>
         <a href="status.html" aria-current="page">Status</a>
         <a href="https://github.com/Letdown2491/electuary">GitHub</a>
       </nav>
@@ -75,15 +73,14 @@
         <h2 id="board-head">Servers</h2>
         <p>Refreshes every 30 seconds<span class="dash__stamp" data-updated></span></p>
       </div>
-      <p class="dash__intro">Every public server, checked live the way your wallet checks them.</p>
+      <p class="dash__intro">Every public server, checked live the way a wallet would.</p>
       <table class="board" data-board="full">
         <caption class="visually-hidden">Every public Electuary server and its live state</caption>
-        <thead><tr><th scope="col">Server</th><th scope="col">Operator</th><th scope="col">State</th><th scope="col" class="num">Block</th><th scope="col" class="num">Block hash</th><th scope="col" class="num">Fees</th><th scope="col" class="num">Version</th><th scope="col" class="num">Answered in</th></tr></thead>
-        <tbody><tr data-empty hidden><td colspan="8">No public servers are listed yet. The first is being set up; if you run one, <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json">add it to the list</a>.</td></tr></tbody>
+        <thead><tr><th scope="col">Server</th><th scope="col">Operator</th><th scope="col">State</th><th scope="col" class="num">Block</th><th scope="col" class="num">Block hash</th><th scope="col" class="num">Version</th><th scope="col" class="num">Answered in</th></tr></thead>
+        <tbody><tr data-empty hidden><td colspan="7">No public servers are listed yet. The first is being set up; if you run one, <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json">add it to the list</a>.</td></tr></tbody>
       </table>
       <noscript><p class="board-note">The live table needs JavaScript. The addresses are in <a href="servers.json">servers.json</a>.</p></noscript>
       <div class="board-foot" data-fees-note>
-        <p class="board-foot__fees">Fees: grains per byte, minimum / normal / priority</p>
         <p class="board-foot__fees" data-via hidden>Via: a company the server’s traffic passes through. It can see what the server sees, such as wallets’ IP addresses.</p>
       </div>
     </div>
@@ -113,9 +110,11 @@
     <div class="container">
     <h2 id="guide-head">If something looks wrong</h2>
     <div class="guide">
-      <div><h3>A server is unreachable</h3><p>Your wallet carries on with the others. To change its list, give each address its own <code>--set</code>, as in <code>electuary-wallet servers --set https://first.example --set https://second.example</code>.</p></div>
-      <div><h3>Servers disagree</h3><p>Your wallet finds the block where they differ, checks it itself and stops using the one that’s wrong.</p></div>
-      <div><h3>Your server isn’t listed</h3><p>Open a pull request adding it to <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json">servers.json</a>. The <a href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">server guide</a> covers setting one up.</p></div>
+      <div><h3>A server is unreachable</h3><p>Your wallet carries on with the others. To change its list, name every server you want to keep:</p><div class="cmd"><pre tabindex="0"><code>electuary-wallet servers \
+  --set https://first.example \
+  --set https://second.example</code></pre></div></div>
+      <div><h3>Servers disagree</h3><p>Your wallet finds the block where they differ, checks that block itself and stops using the one that’s wrong.</p></div>
+      <div><h3>Your server isn’t listed</h3><p>Add it with a small pull request. <a href="run-a-server.html#get-listed">The guide shows how</a>.</p></div>
     </div>
     </div>
   </section>
@@ -123,7 +122,7 @@
 
 <footer class="footer">
   <div class="container">
-    <p class="footer__statement">This page asks each server directly. Nothing passes through this site.</p>
+    <p class="footer__statement">This page asks each server directly.</p>
     <nav class="footer__links" aria-label="Project">
       <a href="https://github.com/Letdown2491/electuary">Source code</a>
       <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
@@ -132,12 +131,12 @@
       <a href="build.html">Build on it</a>
       <a href="./#how">How it works</a>
       <a href="./#faq">Questions</a>
-      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/running-a-server.md">Server guide</a>
+      <a href="run-a-server.html">Run a server</a>
       <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol</a>
       <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
       <a href="https://scruple.money/">Scruple</a>
     </nav>
-    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks and the donation widget’s tally server, nothing is loaded from other sites. MIT license.</p>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
   </div>
 </footer>
 <script src="status.js" defer></script>

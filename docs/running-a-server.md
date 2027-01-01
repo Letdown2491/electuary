@@ -1,8 +1,8 @@
 # Running a public server
 
-An Electuary server lets any wallet follow the Scruple chain, the way an Electrum server does for Bitcoin. Unlike an Electrum server, it never learns which addresses a wallet owns, so you can serve strangers without holding a record of their coins. Wallets check each server against the others, so every extra server run by someone new makes the whole network harder to fool.
+An Electuary server lets wallets follow the Scruple chain without learning which addresses they own.
 
-This guide sets up a server on a Linux machine with a domain name, using Caddy for HTTPS. Ready-made files for each step are in [`deploy/`](../deploy/).
+Wallets check each server against the others, so every server run by someone new makes the network harder to fool. This guide sets one up on a Linux machine with a domain name, using Caddy for HTTPS. Ready-made files are in [`deploy/`](../deploy/).
 
 ## What you need
 
@@ -23,7 +23,7 @@ Then add `--rpc-token /var/lib/scruple/rpc-token` to the command that starts the
 
 ## 2. Install the server
 
-Download the release for your machine from the [releases page](https://github.com/Letdown2491/electuary/releases), check it, and install it. On ARM64, use `aarch64-unknown-linux-gnu` instead:
+Download the release for your machine from the [releases page](https://github.com/Letdown2491/electuary/releases), check it, and install it. On ARM64, set `A=aarch64-unknown-linux-gnu`:
 
 ```bash
 V=v0.6.0 A=x86_64-unknown-linux-gnu
@@ -160,4 +160,21 @@ A wallet that goes over its own limit gets `429 Too Many Requests` with a `Retry
 
 - Run your own node, and don't point the server at anyone else's.
 - Keep the server up to date. Wallets compare servers, so a server with old bugs mostly hurts its own reputation, but it also wastes wallets' time.
-- Get listed. Wallets double-check servers against others run by different people, and a server nobody knows about doesn't help with that. Once yours is up, open a pull request adding it to [`site/servers.json`](../site/servers.json) as `{ "url": "https://electuary.example.com", "operator": "your name or handle" }`. The URL must use `https://`. You can also add your Nostr key as `"npub"` and a [NIP-05](https://github.com/nostr-protocol/nips/blob/master/05.md) address as `"nip05"`; a check on the pull request confirms that the address points to that key, and the site then shows the address in place of your name. If another company decrypts the traffic on its way to you, as Cloudflare's proxy and tunnels do, name it as `"via"`, because it sees wallets' IP addresses, the blocks they fetch and the payments they send. Turn off its bot checks for the server too, since wallets can't answer them. Your server then appears on [electuary.xyz](https://electuary.xyz/) and the [network status page](https://electuary.xyz/status.html), which compares it with the others.
+
+## Get listed
+
+Wallets double-check servers against others run by different people, and a server nobody knows about doesn't help with that. Once yours is up, open a pull request adding it to [`site/servers.json`](../site/servers.json):
+
+```json
+{
+  "url": "https://electuary.example.com",
+  "operator": "your name or handle"
+}
+```
+
+The URL must use `https://`. Two more fields may apply:
+
+- **Your Nostr identity.** Add your key as `"npub"` and a [NIP-05](https://github.com/nostr-protocol/nips/blob/master/05.md) address as `"nip05"`. A check on the pull request confirms that the address points to that key, and the site then shows the address in place of your name.
+- **A company in between.** If another company decrypts the traffic on its way to you, as Cloudflare's proxy and tunnels do, name it as `"via"`, because it sees wallets' IP addresses, the blocks they fetch and the payments they send. Turn off its bot checks for the server too, since wallets can't answer them.
+
+Your server then appears on the [network status page](https://electuary.xyz/status.html), which compares it with the others.

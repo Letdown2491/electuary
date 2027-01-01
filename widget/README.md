@@ -2,7 +2,7 @@
 
 A donation box for Scruple (XSL) that any website can add with two lines of HTML. It shows a QR code that visitors' wallets can scan, an "Open in wallet" link, your address if you want it shown and, with a goal, progress toward it. It's one file of plain JavaScript with no dependencies, about 13 KB compressed, and it loads nothing else.
 
-The easiest way to make your snippet is the maker on the [Showcase page](https://electuary.xyz/showcase.html#donate). By hand, it looks like this:
+The easiest way to make your snippet is the maker on the [donation widget page](https://electuary.xyz/donation-widget.html). By hand, it looks like this:
 
 ```html
 <script src="https://electuary.xyz/widget/0.1.0/scruple-donate.js" integrity="sha384-…" crossorigin="anonymous" defer></script>
@@ -77,4 +77,4 @@ Copy `scruple-donate.js` to your site and load it from there. Each release is al
 node --test "widget/test/*.test.mjs"
 ```
 
-They check addresses, amounts and payment links against the SIP's test vectors, and QR codes against matrices checked module by module with a reference encoder. They also check that `site/widget/<version>/` holds this exact file, and that the maker on the Showcase page uses its integrity hash. To release a change, bump `VERSION` and the banner, copy the file to `site/widget/<version>/`, and update the hash in `site/showcase.js`. Never change a version that's already published, because sites pin its hash.
+They check addresses, amounts and payment links against the SIP's test vectors, and QR codes against matrices checked module by module with a reference encoder. They also check that `site/widget/<version>/` holds this exact file, and that the maker on the donation widget page uses its integrity hash. To release a change, bump `VERSION` and the banner, copy the file to `site/widget/<version>/`, and update the hash in `site/donation-widget.js`. Never change a version that's already published, because sites pin its hash.

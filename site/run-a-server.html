@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-/x7W7R75k8Roq0WaVRQX9blP4OufE5xbAdzklGxsgpw='; style-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run an Electuary server</title>
+<meta name="description" content="How to set up a public Electuary server on Linux, step by step: the Scruple node, systemd or Docker, HTTPS, monitoring and limits.">
+<meta name="referrer" content="no-referrer">
+<link rel="canonical" href="https://electuary.xyz/run-a-server.html">
+<meta name="theme-color" content="#13110c">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Electuary">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Run an Electuary server">
+<meta property="og:description" content="How to set up a public Electuary server on Linux, step by step: the Scruple node, systemd or Docker, HTTPS, monitoring and limits.">
+<meta property="og:url" content="https://electuary.xyz/run-a-server.html">
+<meta property="og:image" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:secure_url" content="https://electuary.xyz/img/share.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Run an Electuary server">
+<meta name="twitter:description" content="How to set up a public Electuary server on Linux, step by step: the Scruple node, systemd or Docker, HTTPS, monitoring and limits.">
+<meta name="twitter:image" content="https://electuary.xyz/img/share.jpg">
+<meta name="twitter:image:alt" content="Your coins are nobody’s business. Build on Scruple without running a node or exposing your users.">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/chivo-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/newsreader-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="slab">
+  <div class="container slab__row">
+    <a class="wordmark" href="./" aria-label="Electuary home">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" fill="none" stroke="currentColor" stroke-width="3"/><path fill="currentColor" d="M8 8h16v3.5H8zM8 14.25h9v3.5H8zM8 20.5h16V24H8z"/><path class="mark__hit" d="M19.75 14.25h4.25v3.5h-4.25z"/></svg>
+      <span>electuary</span>
+    </a>
+    <nav class="slab__nav" aria-label="Main">
+      <a href="showcase.html">Showcase</a>
+      <a href="build.html">Build</a>
+      <a href="run-a-server.html" aria-current="page">Run a server</a>
+      <a href="status.html">Status</a>
+      <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+    </nav>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Main, small screens">
+        <a href="showcase.html">Showcase</a>
+        <a href="build.html">Build</a>
+        <a href="run-a-server.html" aria-current="page">Run a server</a>
+        <a href="status.html">Status</a>
+        <a href="https://github.com/Letdown2491/electuary">GitHub</a>
+      </nav>
+    </details>
+  </div>
+</header>
+
+<main id="main">
+  <section class="container status-hero">
+    <h1>Run a server</h1>
+<!-- lead:start -->
+<p class="lead">An Electuary server lets wallets follow the Scruple chain without learning which addresses they own.</p>
+<!-- lead:end -->
+  </section>
+
+  <section class="band">
+    <div class="container doc">
+      <aside class="doc__side">
+        <div class="field doc__domain" data-domain hidden>
+          <label for="g-domain">Your domain</label>
+          <input id="g-domain" type="text" placeholder="electuary.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="g-domain-help">
+          <p class="field__help" id="g-domain-help" aria-live="polite">Type it here and the commands below use it. It stays on this page.</p>
+        </div>
+        <nav aria-labelledby="contents-head">
+          <h2 class="doc__label" id="contents-head">On this page</h2>
+          <ol class="doc__contents">
+<!-- contents:start -->
+<li><a href="#what-you-need">What you need</a></li>
+<li><a href="#1-give-the-node-a-fixed-rpc-token">1. Give the node a fixed RPC token</a></li>
+<li><a href="#2-install-the-server">2. Install the server</a></li>
+<li><a href="#3-run-it-with-systemd">3. Run it with systemd</a></li>
+<li><a href="#4-put-caddy-in-front">4. Put Caddy in front</a></li>
+<li><a href="#docker-compose-instead">Docker Compose instead</a></li>
+<li><a href="#logs">Logs</a></li>
+<li><a href="#monitoring">Monitoring</a></li>
+<li><a href="#limits">Limits</a></li>
+<li><a href="#being-a-good-operator">Being a good operator</a></li>
+<li><a href="#get-listed">Get listed</a></li>
+<!-- contents:end -->
+          </ol>
+        </nav>
+      </aside>
+      <article class="doc__body">
+<!-- guide:start -->
+<p>Wallets check each server against the others, so every server run by someone new makes the network harder to fool. This guide sets one up on a Linux machine with a domain name, using Caddy for HTTPS. Ready-made files are in <a href="https://github.com/Letdown2491/electuary/tree/main/deploy"><code>deploy/</code></a>.</p>
+<h2 id="what-you-need">What you need</h2>
+<ul class="ticks">
+  <li><strong>A machine.</strong> 2 vCPUs, 2 GB of RAM and 20 to 40 GB of SSD is plenty today: the node needs about 256 MB to validate blocks, and the server and Caddy need far less. Linux on x86-64 or ARM64 both work. On a smaller machine, use the release binaries or the container image rather than compiling.</li>
+  <li><strong>A Scruple node,</strong> fully synced and running on the same machine, without <code>--prune</code>: wallets download old blocks through the server, so the node must keep them. Before you update the node past Scruple 0.1.1, update the server to Electuary 0.5.2 or newer: later nodes list unconfirmed payments in pages, and older servers read only the first.</li>
+  <li><strong>A domain or subdomain</strong> pointing at the machine, such as <code>electuary.example.com</code>.</li>
+  <li><strong>Ports 80 and 443</strong> open, for Caddy to get a certificate and serve wallets.</li>
+</ul>
+<h2 id="1-give-the-node-a-fixed-rpc-token">1. Give the node a fixed RPC token</h2>
+<p>The server talks to the node over its RPC port. The node’s own <code>.cookie</code> file won’t do for that: only the node’s user can read it, and it changes every time the node restarts. Instead, give the node a fixed token. These commands assume the node runs as a user called <code>scruple</code> with its data in <code>/var/lib/scruple</code>; adjust the paths to match yours:</p>
+<div class="cmd">
+  <pre tabindex="0"><code>sudo -u scruple sh -c 'umask 077; openssl rand -hex 32 &gt; /var/lib/scruple/rpc-token'</code></pre>
+  <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+</div>
+<p>Then add <code>--rpc-token /var/lib/scruple/rpc-token</code> to the command that starts the node, for example in its systemd unit, and restart it. The file stays readable only by the node’s user.</p>
+<h2 id="2-install-the-server">2. Install the server</h2>
+<p>Download the release for your machine from the <a href="https://github.com/Letdown2491/electuary/releases">releases page</a>, check it, and install it. On ARM64, set <code>A=aarch64-unknown-linux-gnu</code>:</p>
+<div class="cmd">
+  <pre tabindex="0"><code>V=v0.6.0 A=x86_64-unknown-linux-gnu
+curl -fLO https://github.com/Letdown2491/electuary/releases/download/$V/electuary-$V-$A.tar.gz &amp;&amp;
+curl -fLO https://github.com/Letdown2491/electuary/releases/download/$V/SHA256SUMS &amp;&amp;
+sha256sum --ignore-missing -c SHA256SUMS &amp;&amp;
+tar xzf electuary-$V-$A.tar.gz &amp;&amp;
+sudo install -m 755 electuary-$V-$A/electuary /usr/local/bin/</code></pre>
+  <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+</div>
+<p>To build it yourself instead, run <code>cargo install electuary-server</code>, then install it with <code>sudo install -m 755 ~/.cargo/bin/electuary /usr/local/bin/</code>. To use Docker, skip to <a href="#docker-compose-instead">Docker Compose</a>.</p>
+<h2 id="3-run-it-with-systemd">3. Run it with systemd</h2>
+<p>Create a user for the server, then install <a href="https://github.com/Letdown2491/electuary/blob/main/deploy/electuary.service"><code>deploy/electuary.service</code></a>:</p>
+<div class="cmd">
+  <pre tabindex="0"><code>sudo useradd --system --no-create-home --shell /usr/sbin/nologin electuary
+sudo curl -L -o /etc/systemd/system/electuary.service https://raw.githubusercontent.com/Letdown2491/electuary/v0.6.0/deploy/electuary.service</code></pre>
+  <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+</div>
+<p>If your node’s token isn’t at <code>/var/lib/scruple/rpc-token</code>, change the <code>LoadCredential=</code> line to point at it. systemd reads the token as root when the server starts and hands the server a private copy, so the <code>electuary</code> user never needs access to the node’s files. Then start it:</p>
+<div class="cmd">
+  <pre tabindex="0"><code>sudo systemctl daemon-reload
+sudo systemctl enable --now electuary</code></pre>
+  <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+</div>
+<p>Give it a few seconds to start listening, then check it with <code>electuary status</code>. The first start reads the whole chain from the node, which takes a few minutes; until then, <code>electuary status</code> says it’s starting. If it stays that way, <code>journalctl -u electuary</code> shows why, such as a wrong token. The server saves its chain in <code>/var/lib/electuary</code>, so restarts only fetch what’s new. It runs sandboxed: it can reach only the network and that folder.</p>
+<p>The unit sets the server’s options with environment variables, which <code>electuary --help</code> lists. Two of them matter here:</p>
+<ul class="ticks">
+  <li>It listens on <code>127.0.0.1:8750</code> only, so wallets reach it only through Caddy.</li>
+  <li><code>ELECTUARY_TRUST_PROXY=true</code> tells it to read each wallet’s address from the header Caddy adds; without it, every wallet would look like Caddy and share one set of limits. Never turn this on when the server is reachable directly, because then wallets could pick their own address and slip past the limits.</li>
+</ul>
+<h2 id="4-put-caddy-in-front">4. Put Caddy in front</h2>
+<p>Install <a href="https://caddyserver.com/docs/install">Caddy</a> and give it this <code>/etc/caddy/Caddyfile</code>:</p>
+<div class="cmd">
+  <pre tabindex="0"><code>{
+	servers {
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+electuary.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8750
+}</code></pre>
+  <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+</div>
+<p>Then run <code>sudo systemctl reload caddy</code>. Caddy gets a certificate on its own, passes the live stream’s WebSocket through, and keeps no access log unless you add one. Don’t add one: wallet addresses never reach the server, but IP addresses and request times still say a lot about who uses it.</p>
+<p>The timeouts matter. Electuary’s own HTTP server doesn’t time out clients that send their headers slowly, so it relies on the proxy in front to drop them. That’s another reason never to expose it directly.</p>
+<p>Check it from another machine:</p>
+<div class="cmd">
+  <pre tabindex="0"><code>curl -s https://electuary.example.com/health
+electuary-wallet restore --server https://electuary.example.com</code></pre>
+  <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+</div>
+<p>If you prefer nginx, proxy to the same port, pass <code>Upgrade</code> and <code>Connection</code> headers for <code>/v1/stream</code>, set <code>X-Forwarded-For</code> to <code>$remote_addr</code>, keep <code>client_header_timeout</code> short (10 seconds is plenty), and turn off its access log.</p>
+<h2 id="docker-compose-instead">Docker Compose instead</h2>
+<p><a href="https://github.com/Letdown2491/electuary/blob/main/deploy/compose.yml"><code>deploy/compose.yml</code></a> runs the server and Caddy together, next to a node on the same machine, in place of steps 2 to 4. Give the node a token as in step 1, get the files with <code>git clone --branch v0.6.0 https://github.com/Letdown2491/electuary &amp;&amp; cd electuary</code>, then put a <code>.env</code> file in <code>deploy/</code>, beside <code>compose.yml</code>, and keep it private (<code>chmod 600 deploy/.env</code>):</p>
+<div class="cmd">
+  <pre tabindex="0"><code>ELECTUARY_DOMAIN=electuary.example.com
+SCRUPLE_RPC_TOKEN=&lt;the contents of the node's rpc-token file&gt;</code></pre>
+  <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+</div>
+<p>Then start it with <code>docker compose -f deploy/compose.yml up -d</code>, and check it with <code>docker compose -f deploy/compose.yml exec electuary electuary status</code>.</p>
+<h2 id="logs">Logs</h2>
+<p>The server logs only startup, new tips, reorgs and errors. It never logs addresses, IP addresses or requests.</p>
+<h2 id="monitoring">Monitoring</h2>
+<ul class="ticks">
+  <li><strong><code>/health</code></strong> answers <code>200</code> with a small JSON summary while the server is following its node, and <code>503</code> when it isn’t, for uptime checks and container health checks. It’s public, the status page at <a href="status.html">electuary.xyz</a> reads it, and the metrics address serves it too.</li>
+  <li><strong><code>/metrics</code></strong> serves Prometheus metrics: the tip height, mempool size, fee estimates, open streams and the stream limit, requests served and refused, node errors and the start time. It’s off unless you pass <code>--metrics-listen 127.0.0.1:9750</code>, as the systemd unit and Compose file do, and it runs on its own address so it can’t reach the internet through Caddy by accident. Every metric is a total; none says anything about a particular wallet.</li>
+</ul>
+<p>For a quick look, <code>electuary status</code> prints the server’s health and counters:</p>
+<div class="cmd">
+  <pre tabindex="0"><code>$ electuary status --metrics-listen 127.0.0.1:9750
+electuary 0.6.0, mainnet: healthy
+  tip:         block 2113, node last answered 1 s ago
+  up:          2 h 14 min
+  mempool:     3 transactions in 2 batches
+  fees:        1 / 1 / 1 grains per byte (minimum / normal / priority)
+  streams:     12 open of 2,000 allowed
+  requests:    48,210 served (chain data 47,902, blocks 301, submissions 7), 0 refused for limits
+  node errors: 0
+
+Request and error counts are totals since the server started.</code></pre>
+</div>
+<p>It reads the same <code>--listen</code> and <code>--metrics-listen</code> options and environment variables as the server, so in a container <code>docker compose -f deploy/compose.yml exec electuary electuary status</code> needs nothing more. Without the metrics address it shows only health and the tip. On a systemd host your shell doesn’t have the unit’s environment, so pass <code>--metrics-listen 127.0.0.1:9750</code> as above. It exits with <code>1</code> when the server isn’t healthy or can’t be reached, so scripts and cron jobs can use it too.</p>
+<p>For graphs and alerts, <a href="https://github.com/Letdown2491/electuary/tree/main/deploy/monitoring"><code>deploy/monitoring/</code></a> has a Prometheus scrape config, alert rules and a Grafana dashboard:</p>
+<ul class="ticks">
+  <li><strong><code>prometheus.yml</code></strong> scrapes the server every 15 seconds. Merge it into your own config, or use it as is.</li>
+  <li><strong><code>electuary-alerts.yml</code></strong> warns when the server stops answering, loses its node, sees no new block for an hour, keeps failing to reach its node, nears its stream limit, or keeps refusing requests.</li>
+  <li><strong><code>grafana-dashboard.json</code></strong> shows the server’s health, load, limits, node, mempool and fees. Import it in Grafana under Dashboards, New, Import, and pick your Prometheus data source. It handles several servers at once.</li>
+</ul>
+<h2 id="limits">Limits</h2>
+<p>Each wallet is counted by its IP address, or by its /64 for IPv6. Addresses are held in memory only while a wallet is near a limit, and are never written anywhere.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="What table"><table class="board">
+  <thead><tr><th scope="col">What</th><th scope="col">Limit per wallet</th><th scope="col">Option</th></tr></thead>
+  <tbody>
+    <tr><td>Status, headers, filters, pages and mempool</td><td>Bursts of 300, then 50 a second</td><td><code>--requests-per-sec</code></td></tr>
+    <tr><td>Block downloads</td><td>Bursts of 500, then 50 a second</td><td><code>--blocks-per-sec</code></td></tr>
+    <tr><td>Transactions and fee bumps</td><td>Bursts of 10, then one every 5 seconds</td><td><code>--seconds-per-submission</code></td></tr>
+    <tr><td>Live streams</td><td>4 at once</td><td><code>--max-streams-per-ip</code></td></tr>
+  </tbody>
+</table></div>
+<p>The server also protects its node, whoever is asking:</p>
+<ul class="ticks">
+  <li>Live streams are capped in total (<code>--max-streams</code>, 2,000 by default), and a wallet that stops reading its stream for 30 seconds is disconnected.</li>
+  <li>At most 16 block downloads reach the node at once. The last 32 MB of blocks served are kept in memory, so a new block that every wallet fetches costs the node one request.</li>
+  <li>Before passing a transaction or fee bump to the node, the server checks it the way the node will, signatures included, so junk never reaches the node. At most 4 of the coin lookups this needs run at once, and signature checks use one core each.</li>
+  <li>At most 500 new mempool transactions are fetched per second, so a flood can’t delay new blocks.</li>
+</ul>
+<p>A wallet that goes over its own limit gets <code>429 Too Many Requests</code> with a <code>Retry-After</code> time. When the server itself is busy, a request that waits more than 20 seconds for its turn gets <code>503 Service Unavailable</code> with a <code>Retry-After</code> time. If the node stops answering, wallets get <code>502 Bad Gateway</code>, and the details go only to the server’s log. <code>electuary-wallet</code> waits and retries on its own. A normal wallet, even restoring from scratch, stays well inside these limits.</p>
+<h2 id="being-a-good-operator">Being a good operator</h2>
+<ul class="ticks">
+  <li>Run your own node, and don’t point the server at anyone else’s.</li>
+  <li>Keep the server up to date. Wallets compare servers, so a server with old bugs mostly hurts its own reputation, but it also wastes wallets’ time.</li>
+</ul>
+<h2 id="get-listed">Get listed</h2>
+<p>Wallets double-check servers against others run by different people, and a server nobody knows about doesn’t help with that. Once yours is up, open a pull request adding it to <a href="https://github.com/Letdown2491/electuary/blob/main/site/servers.json"><code>site/servers.json</code></a>:</p>
+<div class="cmd">
+  <pre tabindex="0"><code>{
+  "url": "https://electuary.example.com",
+  "operator": "your name or handle"
+}</code></pre>
+  <button class="btn btn--quiet cmd__copy" type="button" data-copy hidden>Copy</button>
+</div>
+<p>The URL must use <code>https://</code>. Two more fields may apply:</p>
+<ul class="ticks">
+  <li><strong>Your Nostr identity.</strong> Add your key as <code>"npub"</code> and a <a href="https://github.com/nostr-protocol/nips/blob/master/05.md">NIP-05</a> address as <code>"nip05"</code>. A check on the pull request confirms that the address points to that key, and the site then shows the address in place of your name.</li>
+  <li><strong>A company in between.</strong> If another company decrypts the traffic on its way to you, as Cloudflare’s proxy and tunnels do, name it as <code>"via"</code>, because it sees wallets’ IP addresses, the blocks they fetch and the payments they send. Turn off its bot checks for the server too, since wallets can’t answer them.</li>
+</ul>
+<p>Your server then appears on the <a href="status.html">network status page</a>, which compares it with the others.</p>
+<!-- guide:end -->
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="container">
+    <p class="footer__statement">Free to run, under the MIT license.</p>
+    <nav class="footer__links" aria-label="Project">
+      <a href="https://github.com/Letdown2491/electuary">Source code</a>
+      <a href="https://github.com/Letdown2491/electuary/releases">Releases</a>
+      <a href="status.html">Network status</a>
+      <a href="showcase.html">Showcase</a>
+      <a href="build.html">Build on it</a>
+      <a href="./#how">How it works</a>
+      <a href="./#faq">Questions</a>
+      <a href="run-a-server.html">Run a server</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/docs/protocol-v1.md">Protocol</a>
+      <a href="https://github.com/Letdown2491/electuary/blob/main/SECURITY.md">Report a vulnerability</a>
+      <a href="https://scruple.money/">Scruple</a>
+    </nav>
+    <p class="footer__small">Not affiliated with the Scruple developers. No cookies, no analytics. Apart from the servers the status page checks and the donation widget’s tally server, nothing is loaded from other sites.</p>
+  </div>
+</footer>
+<script src="site.js" defer></script>
+</body>
+</html>
